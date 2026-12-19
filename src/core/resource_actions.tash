@@ -1,0 +1,17 @@
+# Rails-style RESTful controller action contract used by resource routing.
+module Mountain::ResourceActions
+
+  abstract def index : Void
+
+  abstract def show : Void
+
+  abstract def new : Void
+
+  abstract def create : Void
+
+  abstract def edit : Void
+
+  abstract def update : Void
+
+  abstract def destroy : Void
+end

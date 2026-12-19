@@ -1,4 +1,3 @@
-
 # Declarative route table with scopes and route-level middleware.
 module Mountain::Router
   # Shared route table populated by this router and its scopes.
@@ -105,6 +104,110 @@ module Mountain::Router
   # Registers a route accepting every HTTP method.
   def any(pattern : String, handler : Proc(Mountain::Context, Void))
     add("*", pattern, handler)
+  end
+
+  # Returns true when REST action `name` passes `only`/`except` filters.
+  def self.action_enabled(name : String, only : String, except : String) : Bool
+    return false if except != "" && Mountain::Params.csv_has(except, name)
+
+    return true if only == ""
+
+    Mountain::Params.csv_has(only, name)
+  end
+
+  # Registers Rails-style RESTful routes for one controller factory.
+  # GET/POST /resources, GET /resources/new, GET /resources/:id,
+  # GET /resources/:id/edit, PATCH/PUT /resources/:id, DELETE /resources/:id.
+  def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "")
+    if Mountain::Router.action_enabled("index", only, except)
+      get(pattern) do |ctx|
+        controller = factory.call(ctx)
+        controller.index
+      end
+    end
+    if Mountain::Router.action_enabled("new", only, except)
+      get(Mountain::Params.join_path(pattern, "/new")) do |ctx|
+        controller = factory.call(ctx)
+        controller.new
+      end
+    end
+    if Mountain::Router.action_enabled("create", only, except)
+      post(pattern) do |ctx|
+        controller = factory.call(ctx)
+        controller.create
+      end
+    end
+    if Mountain::Router.action_enabled("edit", only, except)
+      get(Mountain::Params.join_path(pattern, "/:id/edit")) do |ctx|
+        controller = factory.call(ctx)
+        controller.edit
+      end
+    end
+    if Mountain::Router.action_enabled("show", only, except)
+      get(Mountain::Params.join_path(pattern, "/:id")) do |ctx|
+        controller = factory.call(ctx)
+        controller.show
+      end
+    end
+    if Mountain::Router.action_enabled("update", only, except)
+      add("PATCH PUT", Mountain::Params.join_path(pattern, "/:id")) do |ctx|
+        controller = factory.call(ctx)
+        controller.update
+      end
+    end
+    if Mountain::Router.action_enabled("destroy", only, except)
+      delete(Mountain::Params.join_path(pattern, "/:id")) do |ctx|
+        controller = factory.call(ctx)
+        controller.destroy
+      end
+    end
+  end
+
+  # Registers Rails-style singular resource routes (no `:id` segment).
+  def resource(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "")
+    if Mountain::Router.action_enabled("show", only, except)
+      get(pattern) do |ctx|
+        controller = factory.call(ctx)
+        controller.show
+      end
+    end
+    if Mountain::Router.action_enabled("new", only, except)
+      get(Mountain::Params.join_path(pattern, "/new")) do |ctx|
+        controller = factory.call(ctx)
+        controller.new
+      end
+    end
+    if Mountain::Router.action_enabled("create", only, except)
+      post(pattern) do |ctx|
+        controller = factory.call(ctx)
+        controller.create
+      end
+    end
+    if Mountain::Router.action_enabled("edit", only, except)
+      get(Mountain::Params.join_path(pattern, "/edit")) do |ctx|
+        controller = factory.call(ctx)
+        controller.edit
+      end
+    end
+    if Mountain::Router.action_enabled("update", only, except)
+      add("PATCH PUT", pattern) do |ctx|
+        controller = factory.call(ctx)
+        controller.update
+      end
+    end
+    if Mountain::Router.action_enabled("destroy", only, except)
+      delete(pattern) do |ctx|
+        controller = factory.call(ctx)
+        controller.destroy
+      end
+    end
+  end
+
+  # Registers a Rails-style root route handled by a controller action proc.
+  def root(handler : Proc(Mountain::Context, Void))
+    get("/", handler)
   end
 
   # Resolves the best matching route index for `ctx`. Writes matched path

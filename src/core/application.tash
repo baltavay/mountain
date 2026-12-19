@@ -120,6 +120,18 @@ module Mountain::Application
     @router.any(pattern, handler)
   end
 
+  # Registers Rails-style RESTful resource routes.
+  def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "")
+    @router.resources(pattern, factory, only, except)
+  end
+
+  # Registers Rails-style singular resource routes.
+  def resource(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "")
+    @router.resource(pattern, factory, only, except)
+  end
+
   # Handles one raw HTTP request from the underlying server.
   def handle(http : Std::Http::Context)
     return if Std::Http.serve_static(http, @static_root, http.request.path) if @static_root != ""

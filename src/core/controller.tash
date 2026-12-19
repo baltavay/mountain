@@ -1,9 +1,53 @@
-
 # Fieldless MVC controller helpers.
 # A controller module defines a `ctx : Mountain::Context` field and
 # `initialize(@ctx : Mountain::Context)`, includes this module, and exposes
 # action methods that inspect the request and render a response.
 module Mountain::Controller
+
+  # Default REST action used when a controller does not implement it.
+  def index : Void
+    action_not_found
+  end
+
+  # Default REST action used when a controller does not implement it.
+  def show : Void
+    action_not_found
+  end
+
+  # Default REST action used when a controller does not implement it.
+  def new : Void
+    action_not_found
+  end
+
+  # Default REST action used when a controller does not implement it.
+  def create : Void
+    action_not_found
+  end
+
+  # Default REST action used when a controller does not implement it.
+  def edit : Void
+    action_not_found
+  end
+
+  # Default REST action used when a controller does not implement it.
+  def update : Void
+    action_not_found
+  end
+
+  # Default REST action used when a controller does not implement it.
+  def destroy : Void
+    action_not_found
+  end
+
+  # Returns the request parameter bag.
+  def params : Mountain::ActionParams
+    Mountain::ActionParams.new(@ctx)
+  end
+
+  # Returns the Mountain request context.
+  def context : Mountain::Context
+    @ctx
+  end
 
   # Returns the incoming HTTP request.
   def request : Std::Http::Request
@@ -169,6 +213,12 @@ module Mountain::Controller
     @ctx.redirect(location, code)
   end
 
+  # Renders a renderable view object as HTML.
+  def render(view : Mountain::Renderable, status : Int = 200)
+    @ctx.response.status = status
+    @ctx.html(view.render)
+  end
+
   # Renders an HTML response with the given status.
   def render_html(body : String, status : Int = 200)
     @ctx.response.status = status
@@ -192,6 +242,33 @@ module Mountain::Controller
     @ctx.response.status = status
     @ctx.response.content_type = content_type
     @ctx.response.body = body
+  end
+
+  # Responds with a status and an empty body.
+  def head(status : Int = 200)
+    @ctx.response.status = status
+    @ctx.response.body = ""
+  end
+
+  # Renders the default 404 response.
+  def render_not_found
+    render_text("Not Found", 404)
+  end
+
+  # Marks an unimplemented controller action as not found.
+  def action_not_found
+    render_not_found
+  end
+
+  # Redirects with optional notice/alert flash query parameters.
+  def redirect_to(location : String, notice : String = "", alert : String = "")
+    if alert != ""
+      Mountain::Response.redirect(@ctx.http, location, "err", alert)
+    elsif notice != ""
+      Mountain::Response.redirect(@ctx.http, location, "msg", notice)
+    else
+      Mountain::Response.redirect(@ctx.http, location, "", "")
+    end
   end
 
   # Halts further handling with a status and optional plain-text body.

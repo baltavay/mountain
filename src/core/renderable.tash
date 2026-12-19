@@ -1,0 +1,5 @@
+# Trait implemented by view objects returned to `Mountain::Controller#render`.
+module Mountain::Renderable
+
+  abstract def render : String
+end

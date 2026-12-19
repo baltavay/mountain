@@ -152,6 +152,24 @@ module Mountain::Params
     p == pre || p.starts_with(pre + "/")
   end
 
+  # Returns true when a comma-separated list contains `value` (trimmed).
+  def self.csv_has(list : String, value : String) : Bool
+    rest = list
+    guard = 0
+    while rest != "" && guard < 100
+      comma = rest.index_of(",")
+      part = rest
+      part = rest.substring(0, comma) if comma >= 0
+      return true if part.strip == value
+
+      break if comma < 0
+
+      rest = rest.substring(comma + 1, rest.length - comma - 1)
+      guard = guard + 1
+    end
+    false
+  end
+
   # Joins a scope prefix and route path without duplicate slashes.
   def self.join_path(prefix : String, path : String) : String
     base = prefix
