@@ -60,5 +60,5 @@ App::Main.new.start
   `_method` form overrides.
 - `Mountain::PageCache` — optional in-process page cache middleware.
 
-The generator uses a `Std::App::Application` trait bridge so `Mountain::Application`
+Mountain uses a `Std::App::Application` trait bridge so `Mountain::Application`
 can be mounted on the HTTP server without handler closures capturing locals.
