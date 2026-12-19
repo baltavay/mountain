@@ -1,0 +1,29 @@
+# In-process HTML page cache for anonymous GET requests.
+module Mountain::PageCache
+  include Mountain::Middleware
+
+  # Optional key prefix to isolate caches between scopes or applications.
+  prefix : String
+
+  def initialize(@prefix : String = "")
+  end
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if (ctx.effective_method == "GET" || ctx.effective_method == "HEAD") && ctx.query == ""
+      cache_key = @prefix + ctx.locale + "|" + ctx.path
+      cached = Std::Cache.get(cache_key)
+      if cached.length > 0
+        ctx.response.status = 200
+        ctx.response.content_type = "text/html; charset=utf-8"
+        ctx.response.body = cached
+        return
+      end
+      nxt.call
+      if ctx.response.status == 200 && ctx.response.content_type.contains("text/html") && ctx.response.body.length > 0
+        Std::Cache.set(cache_key, ctx.response.body)
+      end
+      return
+    end
+    nxt.call
+  end
+end

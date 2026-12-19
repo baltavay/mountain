@@ -1,0 +1,64 @@
+# Mountain
+
+Mountain is a web framework for the Tash language. It provides a Rails-like
+MVC stack over `Std::Http` and the Tash standard library: routing, scoped
+middleware, controllers, views, models, request context, page caching, signed
+session cookies, HTML/JSON helpers, upload validation, flash messages and
+response helpers.
+
+Mountain is distributed as a Tash chip.
+
+## Usage
+
+`chips.yml`:
+
+```yaml
+name: my_app
+version: 0.1.0
+dependencies:
+  mountain:
+    git: git@github.com:baltavay/mountain.git
+    branch: main
+```
+
+Install it with `chips install`, then load it from the application manifest:
+
+```tash
+require "mountain"
+
+module App::Main
+  def start
+    app = Mountain::Application.new
+    app.static("public")
+    app.get("/") do |ctx|
+      ctx.html("<h1>Hello from Mountain</h1>")
+    end
+    app.run(3004)
+  end
+end
+
+App::Main.new.start
+```
+
+## Modules
+
+- `Mountain::Application` — route table, scopes, middleware, static files,
+  before/after hooks, pre-routing hooks, 404/405/500 handling, `run(port)`.
+- `Mountain::Router`, `Mountain::Route`, `Mountain::Pipeline`,
+  `Mountain::Middleware`, `Mountain::CallbackMiddleware` — routing and
+  composable middleware.
+- `Mountain::Context` — per-request params, cookies, headers, attributes,
+  response helpers and halt state.
+- `Mountain::Controller`, `Mountain::View`, `Mountain::Model` — fieldless MVC
+  helper mixins for resource modules.
+- `Mountain::DB`, `Mountain::JSON`, `Mountain::HTML`, `Mountain::Strings`,
+  `Mountain::Time`, `Mountain::Uploads` — application helpers.
+- `Mountain::Session` — signed session tokens and cookie header helpers.
+- `Mountain::Assets`, `Mountain::Flash`, `Mountain::Response` — asset manifest,
+  flash markup and HTTP response helpers.
+- `Mountain::Params`, `Mountain::MethodOverride` — request parsing and
+  `_method` form overrides.
+- `Mountain::PageCache` — optional in-process page cache middleware.
+
+The generator uses a `Std::App::Application` trait bridge so `Mountain::Application`
+can be mounted on the HTTP server without handler closures capturing locals.

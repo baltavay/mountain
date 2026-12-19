@@ -1,0 +1,18 @@
+# Asset manifest lookup helpers.
+module Mountain::Assets
+  # Reads a manifest path from `<root>/mix-manifest.json`, falling back when absent.
+  def self.manifest_asset(root : String, key : String, fallback : String) : String
+    public_root = root
+    return fallback if public_root == ""
+
+    m = Std::Fs.read(public_root + "/mix-manifest.json")
+    if m.strip != ""
+      obj = Mountain::JSON.parse(m)
+      if Std::Json.is_object(obj)
+        v = Mountain::JSON.str(obj, key)
+        return v if v != ""
+      end
+    end
+    fallback
+  end
+end

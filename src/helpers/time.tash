@@ -1,0 +1,22 @@
+# Date parsing helpers for Mountain applications.
+module Mountain::Time
+  # Parses `dd.mm.yyyy` into `yyyy-mm-dd`, returning 1970-01-01 on invalid input.
+  def self.parse_iso(date : String) : String
+    d = date.strip
+    p1 = d.index_of(".")
+    return "1970-01-01" if p1 <= 0
+
+    rest = d.substring(p1 + 1, d.length - p1 - 1)
+    p2 = rest.index_of(".")
+    return "1970-01-01" if p2 <= 0
+
+    day = d.substring(0, p1)
+    mon = rest.substring(0, p2)
+    year = rest.substring(p2 + 1, rest.length - p2 - 1)
+    day = "0" + day if day.length == 1
+    mon = "0" + mon if mon.length == 1
+    return "1970-01-01" if year.length != 4 || day.to_i < 1 || day.to_i > 31 || mon.to_i < 1 || mon.to_i > 12
+
+    year + "-" + mon + "-" + day
+  end
+end

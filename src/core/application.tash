@@ -1,0 +1,185 @@
+require "std/http"
+
+# Web application: route table, global middleware, pre-routing hooks, static
+# files, 404/405/500 handling, and the blocking HTTP server runner.
+module Mountain::Application
+  include Std::App::Application
+  # Root router owning the route table.
+  router : Mountain::Router
+
+  # Global middleware applied to every matched route.
+  middlewares : Array(Mountain::Middleware)
+
+  # Hooks run before route resolution (auth gates, method overrides, etc.).
+  before_routing_hooks : Array(Proc(Mountain::Context, Void))
+
+  # Handler used when no route matches the path.
+  not_found_handler : Proc(Mountain::Context, Void)
+
+  # Handler used when a route handler raises an exception.
+  error_handler : Proc(Mountain::Context, String, Void)
+
+  # Static file root; empty disables static serving.
+  static_root : String
+
+  # Creates an application with default 404 and 500 handlers.
+  def initialize
+    @router = Mountain::Router.new("")
+    @middlewares = []
+    @before_routing_hooks = []
+    @static_root = ""
+    nf : Proc(Mountain::Context, Void) = proc do |ctx|
+      ctx.response.status = 404
+      ctx.text("Not Found")
+    end
+    @not_found_handler = nf
+    eh : Proc(Mountain::Context, String, Void) = proc do |ctx, message|
+      ctx.response.status = 500
+      ctx.text("Internal Server Error")
+    end
+    @error_handler = eh
+  end
+
+  # Adds global middleware.
+  def use(middleware : Mountain::Middleware)
+    @middlewares.push(middleware)
+  end
+
+  # Adds a callback that runs before matched route handlers.
+  def before(handler : Proc(Mountain::Context, Void))
+    use(Mountain::CallbackMiddleware.new(handler, false))
+  end
+
+  # Adds a callback that runs after matched route handlers.
+  def after(handler : Proc(Mountain::Context, Void))
+    use(Mountain::CallbackMiddleware.new(handler, true))
+  end
+
+  # Registers a hook invoked before route resolution.
+  def before_routing(handler : Proc(Mountain::Context, Void))
+    @before_routing_hooks.push(handler)
+  end
+
+  # Replaces the 404 handler.
+  def not_found(handler : Proc(Mountain::Context, Void))
+    @not_found_handler = handler
+  end
+
+  # Replaces the 500 handler.
+  def error(handler : Proc(Mountain::Context, String, Void))
+    @error_handler = handler
+  end
+
+  # Enables static file serving rooted at `root`.
+  def static(root : String)
+    @static_root = root
+  end
+
+  # Returns a scoped router sharing the application route table.
+  def scope(prefix : String) : Mountain::Router
+    @router.scope(prefix)
+  end
+
+  # Registers a `GET` route (also matching `HEAD`).
+  def get(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.get(pattern, handler)
+  end
+
+  # Registers a `HEAD` route.
+  def head(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.head(pattern, handler)
+  end
+
+  # Registers a `POST` route.
+  def post(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.post(pattern, handler)
+  end
+
+  # Registers a `PUT` route.
+  def put(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.put(pattern, handler)
+  end
+
+  # Registers a `PATCH` route.
+  def patch(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.patch(pattern, handler)
+  end
+
+  # Registers a `DELETE` route.
+  def delete(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.delete(pattern, handler)
+  end
+
+  # Registers an `OPTIONS` route.
+  def options(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.options(pattern, handler)
+  end
+
+  # Registers a route accepting every HTTP method.
+  def any(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.any(pattern, handler)
+  end
+
+  # Handles one raw HTTP request from the underlying server.
+  def handle(http : Std::Http::Context)
+    return if Std::Http.serve_static(http, @static_root, http.request.path) if @static_root != ""
+
+    ctx = Mountain::Context.new(http)
+    begin
+      Mountain::MethodOverride.apply(ctx)
+      dispatch(ctx)
+    rescue => e
+      @error_handler.call(ctx, e)
+    end
+  end
+
+  # Runs pre-routing hooks, resolves the route, and invokes the middleware
+  # pipeline (or the 404/405 handler).
+  def dispatch(ctx : Mountain::Context)
+    i = 0
+    while i < @before_routing_hooks.length
+      return if ctx.halted
+
+      @before_routing_hooks[i].call(ctx)
+      i = i + 1
+    end
+    return if ctx.halted
+
+    idx = @router.resolve(ctx)
+    if idx < 0
+      if ctx.path_matched
+        ctx.response.status = 405
+        ctx.text("Method Not Allowed")
+        ctx.header("Allow", ctx.allowed_methods) if ctx.allowed_methods != ""
+      else
+        @not_found_handler.call(ctx)
+      end
+      return
+    end
+    route = @router.routes[idx]
+    if @middlewares.length == 0
+      Mountain::Pipeline.run(route.middlewares, ctx, route.handler)
+      return
+    end
+    mws : Array(Mountain::Middleware) = []
+    @middlewares.each do |m|
+      mws.push(m)
+    end
+    route.middlewares.each do |m|
+      mws.push(m)
+    end
+    Mountain::Pipeline.run(mws, ctx, route.handler)
+  end
+
+  # Blocking server runner. Returns the bound address if the server stops.
+  def run(port : Int) : String
+    Std::App.set_application(self)
+    server = Std::Http::Server.new do |context|
+      Std::App.application.handle(context)
+    end
+    address = server.bind_tcp(port)
+    puts "Listening on http://#{address}"
+    server.listen
+    address
+  end
+end

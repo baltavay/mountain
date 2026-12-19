@@ -1,0 +1,157 @@
+# String manipulation helpers used by Mountain applications.
+module Mountain::Strings
+  # Repeats `s` `count` times.
+  def self.repeat(s : String, count : Int) : String
+    out = ""
+    i = 0
+    while i < count
+      out = out + s
+      i = i + 1
+    end
+    out
+  end
+
+  # Replaces every occurrence of `old` with `repl`.
+  def self.replace_all(s : String, old : String, repl : String) : String
+    return s if old == ""
+
+    out = ""
+    rest = s
+    guard = 0
+    idx = rest.index_of(old)
+    while idx >= 0 && guard < 1000
+      out = out + rest.substring(0, idx) + repl
+      rest = rest.substring(idx + old.length, rest.length - idx - old.length)
+      idx = rest.index_of(old)
+      guard = guard + 1
+    end
+    out + rest
+  end
+
+  # Clamps `v` to the inclusive `[lo, hi]` range.
+  def self.clamp_int(v : Int, lo : Int, hi : Int) : Int
+    return lo if v < lo
+
+    return hi if v > hi
+
+    v
+  end
+
+  # Splits text on newlines and returns a JSON array handle.
+  def self.split_lines(s : String) : Int
+    arr = Std::Json.array_new
+    rest = s
+    guard = 0
+    idx = rest.index_of("\n")
+    while idx >= 0 && guard < 1000
+      Std::Json.array_push(arr, Std::Json.from_string(rest.substring(0, idx)))
+      rest = rest.substring(idx + 1, rest.length - idx - 1)
+      idx = rest.index_of("\n")
+      guard = guard + 1
+    end
+    Std::Json.array_push(arr, Std::Json.from_string(rest))
+    arr
+  end
+
+  # Formats an integer as a decimal string.
+  def self.int_to_str(n : Int) : String
+    "#{n}"
+  end
+
+  # Returns `value` when it is a safe href, otherwise `fallback`.
+  def self.safe_href(value : String, fallback : String) : String
+    v = value.strip
+    return fallback if v == ""
+
+    if v.starts_with("/") || v.starts_with("http://") || v.starts_with("https://") || v.starts_with("tel:") || v.starts_with("mailto:") || v.starts_with("#")
+      return v
+    end
+    fallback
+  end
+
+  # Transliterates Cyrillic text into a URL-safe slug.
+  def self.slugify(s : String) : String
+    out = s.downcase
+    out = Mountain::Strings.replace_all(out, "а", "a")
+    out = Mountain::Strings.replace_all(out, "б", "b")
+    out = Mountain::Strings.replace_all(out, "в", "v")
+    out = Mountain::Strings.replace_all(out, "г", "g")
+    out = Mountain::Strings.replace_all(out, "д", "d")
+    out = Mountain::Strings.replace_all(out, "е", "e")
+    out = Mountain::Strings.replace_all(out, "ё", "e")
+    out = Mountain::Strings.replace_all(out, "ж", "zh")
+    out = Mountain::Strings.replace_all(out, "з", "z")
+    out = Mountain::Strings.replace_all(out, "и", "i")
+    out = Mountain::Strings.replace_all(out, "й", "y")
+    out = Mountain::Strings.replace_all(out, "к", "k")
+    out = Mountain::Strings.replace_all(out, "л", "l")
+    out = Mountain::Strings.replace_all(out, "м", "m")
+    out = Mountain::Strings.replace_all(out, "н", "n")
+    out = Mountain::Strings.replace_all(out, "о", "o")
+    out = Mountain::Strings.replace_all(out, "п", "p")
+    out = Mountain::Strings.replace_all(out, "р", "r")
+    out = Mountain::Strings.replace_all(out, "с", "s")
+    out = Mountain::Strings.replace_all(out, "т", "t")
+    out = Mountain::Strings.replace_all(out, "у", "u")
+    out = Mountain::Strings.replace_all(out, "ф", "f")
+    out = Mountain::Strings.replace_all(out, "х", "h")
+    out = Mountain::Strings.replace_all(out, "ц", "ts")
+    out = Mountain::Strings.replace_all(out, "ч", "ch")
+    out = Mountain::Strings.replace_all(out, "ш", "sh")
+    out = Mountain::Strings.replace_all(out, "щ", "sch")
+    out = Mountain::Strings.replace_all(out, "ъ", "")
+    out = Mountain::Strings.replace_all(out, "ы", "y")
+    out = Mountain::Strings.replace_all(out, "ь", "")
+    out = Mountain::Strings.replace_all(out, "э", "e")
+    out = Mountain::Strings.replace_all(out, "ю", "yu")
+    out = Mountain::Strings.replace_all(out, "я", "ya")
+    out = Mountain::Strings.replace_all(out, "ө", "o")
+    out = Mountain::Strings.replace_all(out, "ү", "u")
+    out = Mountain::Strings.replace_all(out, "ң", "n")
+    res = ""
+    prev_dash = false
+    i = 0
+    while i < out.length
+      c = out.substring(i, 1)
+      n = out.byte_at(i)
+      if (n >= 97 && n <= 122) || (n >= 48 && n <= 57)
+        res = res + c
+        prev_dash = false
+      else
+        unless prev_dash && res != ""
+          res = res + "-"
+          prev_dash = true
+        end
+      end
+      i = i + 1
+    end
+    while res.ends_with("-")
+      res = res.substring(0, res.length - 1)
+    end
+    res = "item" if res == ""
+    res
+  end
+
+  # Returns the first integer found in `s`, or 99 when none exists.
+  def self.first_number(s : String) : Int
+    i = 0
+    while i < s.length
+      c = s.byte_at(i)
+      if c >= 48 && c <= 57
+        v = 0
+        while i < s.length
+          c = s.byte_at(i)
+          if c >= 48 && c <= 57
+            v = v * 10 + (c - 48)
+            i = i + 1
+          else
+            return v
+          end
+        end
+        return v
+      end
+      i = i + 1
+    end
+    99
+  end
+end

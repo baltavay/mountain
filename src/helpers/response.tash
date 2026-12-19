@@ -1,0 +1,38 @@
+# Response helpers for Mountain controllers and HTTP handlers.
+module Mountain::Response
+  # Writes an HTML response with a status code.
+  def self.html(context : Std::Http::Context, status : Int, html : String)
+    context.response.status = status
+    context.response.content_type = "text/html; charset=utf-8"
+    context.response.body = html
+  end
+
+  # Writes a JSON response with a status code.
+  def self.json(context : Std::Http::Context, status : Int, json : String)
+    context.response.status = status
+    context.response.content_type = "application/json; charset=utf-8"
+    context.response.body = json
+  end
+
+  # Wraps an error message in a JSON object.
+  def self.error_json(msg : String) : String
+    o = Std::Json.object_new
+    Std::Json.object_set(o, "error", Std::Json.from_string(msg))
+    Std::Json.stringify(o)
+  end
+
+  # Redirects with an optional `kind=message` flash query parameter.
+  def self.redirect(context : Std::Http::Context, location : String, kind : String,
+    message : String)
+    url = location
+    if message != ""
+      sep = "?"
+      sep = "&" if location.index_of("?") >= 0
+      url = location + sep + kind + "=" + Std::Url.encode(message)
+    end
+    context.response.status = 303
+    context.response.content_type = "text/html; charset=utf-8"
+    context.response.body = ""
+    context.response.headers = "Location: " + url + "\r\n"
+  end
+end
