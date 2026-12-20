@@ -1,4 +1,4 @@
-# In-process HTML page cache for anonymous GET requests.
+# In-process full-page cache for anonymous public GET requests.
 module Mountain::PageCache
   include Mountain::Middleware
 
@@ -8,22 +8,73 @@ module Mountain::PageCache
   def initialize(@prefix : String = "")
   end
 
+  def cacheable_path(path : String) : Bool
+    if path.starts_with("/admin") || path.starts_with("/rails/active_storage") || path.starts_with("/leads")
+      return false
+    end
+    true
+  end
+
+  def compressible_type(ct : String) : Bool
+    ct.starts_with("text/") || ct.contains("json") || ct.contains("javascript") || ct.contains("xml")
+  end
+
+  def wants_gzip(ctx : Mountain::Context) : Bool
+    ctx.request.header("accept-encoding").downcase.contains("gzip")
+  end
+
   def call(ctx : Mountain::Context, nxt : Proc(Void))
-    if (ctx.effective_method == "GET" || ctx.effective_method == "HEAD") && ctx.query == ""
-      cache_key = @prefix + ctx.locale + "|" + ctx.path
-      cached = Std::Cache.get(cache_key)
-      if cached.length > 0
-        ctx.response.status = 200
-        ctx.response.content_type = "text/html; charset=utf-8"
-        ctx.response.body = cached
-        return
-      end
+    if ctx.effective_method != "GET" || ctx.query != "" || !cacheable_path(ctx.path)
       nxt.call
-      if ctx.response.status == 200 && ctx.response.content_type.contains("text/html") && ctx.response.body.length > 0
-        Std::Cache.set(cache_key, ctx.response.body)
+      return
+    end
+    host = ctx.request.header("host")
+    base = @prefix + "pc|" + ctx.locale + "|" + host + "|" + ctx.path
+    bkey = "b|" + base
+    ckey = "c|" + base
+    gkey = "g|" + base
+    accept_gzip = wants_gzip(ctx)
+    body = Std::Cache.get(bkey)
+    if body.length > 0
+      ct = Std::Cache.get(ckey)
+      if ct == ""
+        ct = "text/html; charset=utf-8"
+      end
+      ctx.response.status = 200
+      ctx.response.content_type = ct
+      if accept_gzip
+        gz = Std::Cache.get(gkey)
+        if gz.length > 0
+          ctx.response.body = gz
+          ctx.header("Content-Encoding", "gzip")
+          ctx.header("Vary", "Accept-Encoding")
+        else
+          ctx.response.body = body
+        end
+      else
+        ctx.response.body = body
       end
       return
     end
     nxt.call
+    if ctx.response.status == 200 && ctx.response.body.length > 0
+      ct = ctx.response.content_type
+      if ct != ""
+        render_body = ctx.response.body
+        Std::Cache.set(bkey, render_body)
+        Std::Cache.set(ckey, ct)
+        if compressible_type(ct) && render_body.length >= 256
+          gz = Std::Compression.gzip(render_body)
+          if gz.length > 0
+            Std::Cache.set(gkey, gz)
+            ctx.header("Vary", "Accept-Encoding")
+            if accept_gzip
+              ctx.response.body = gz
+              ctx.header("Content-Encoding", "gzip")
+            end
+          end
+        end
+      end
+    end
   end
 end
