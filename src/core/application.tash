@@ -520,6 +520,21 @@ module Mountain::Application
     Mountain::Pipeline.run(mws, ctx, route.handler)
   end
 
+  # Returns the configured page-cache prefix, when PageCache is in use.
+  def page_cache_prefix : Option(String)
+    items = @middleware_stack.to_a
+    i = 0
+    while i < items.length
+      mw = items[i]
+      case mw
+      when Mountain::PageCache
+        return Some(mw.prefix)
+      end
+      i = i + 1
+    end
+    None
+  end
+
   # Blocking server runner. Returns the bound address if the server stops.
   def run(port : Int) : String
     Std::App.set_application(self)
@@ -529,6 +544,8 @@ module Mountain::Application
     if @http2_enabled
       server.enable_http2(true)
     end
+    cache_prefix = page_cache_prefix
+    server.enable_page_cache(cache_prefix.value) if cache_prefix.some?
     address = server.bind_tcp(port)
     puts "Listening on http://#{address}"
     server.listen

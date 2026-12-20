@@ -11,6 +11,17 @@ module AddHeader
   end
 end
 
+module FastCacheProbe
+  include Mountain::Middleware
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if ctx.path == "/fast-cache-probe"
+      marker = Std::Env.get("MOUNTAIN_SPEC_TMP") + "/fast-cache-probe.hits"
+      Std::Fs.write(marker, Std::Fs.read(marker) + "x")
+    end
+    nxt.call
+  end
+end
+
 module StackOrderMiddleware
   include Mountain::Middleware
   label : String
@@ -333,6 +344,7 @@ app.use(AddHeader.new)
 app.static(root + "/public")
 spec_i18n = app.i18n
 app.use(Mountain::I18nMiddleware.new(spec_i18n))
+app.use(FastCacheProbe.new)
 app.use(Mountain::PageCache.new("mtspec|"))
 app.middleware.use(StackOrderMiddleware.new("B"), "stack_b")
 app.middleware.insert_before("stack_b", StackOrderMiddleware.new("A"), "stack_a")
@@ -442,6 +454,10 @@ end
 
 app.get("/gzip-probe") do |ctx|
   ctx.html("cache-me-0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz")
+end
+
+app.get("/fast-cache-probe") do |ctx|
+  ctx.html("fast-cache-probe-body")
 end
 
 app.get_view("/dsl/view") do |ctx|

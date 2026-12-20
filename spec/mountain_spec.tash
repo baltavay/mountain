@@ -366,6 +366,18 @@ describe "mountain" do
     expect(r.output).to contain("echo:hello")
   end
 
+  it "serves cached pages without spawning a request process" do
+    url = state.base + "/fast-cache-probe"
+    marker = state.tmp + "/fast-cache-probe.hits"
+    first = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(url))
+    expect(first.output).to eq("fast-cache-probe-body")
+    expect(MountainSpecHelper.read(marker)).to eq("x")
+    MountainSpecHelper.run("rm -f " + MountainSpecHelper.quote(marker))
+    second = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(url))
+    expect(second.output).to eq("fast-cache-probe-body")
+    expect(MountainSpecHelper.exists?(marker)).to be_false
+  end
+
   it "caches GET pages and negotiates gzip responses" do
     plain = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
     expect(plain.output).to eq("home")
