@@ -544,6 +544,11 @@ app.get("/boom") do |ctx|
   panic("request boom")
 end
 
+app.get("/slow") do |ctx|
+  Std::Time.sleep_ms(500)
+  ctx.text("slow")
+end
+
 app.sse("/sse-boom") do |stream|
   stream.comment("before")
   panic("sse boom")

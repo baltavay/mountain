@@ -26,7 +26,7 @@ describe "mountain" do
     if !c.ok?
       MountainSpecHelper.fail_with("compile app", c.output)
     end
-    inner = "echo $$ > " + MountainSpecHelper.quote(tmp + "/server.pid") + "; exec env MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(tmp) + " MOUNTAIN_APP_NAME=EnvMountain " + MountainSpecHelper.quote(bin) + " > " + MountainSpecHelper.quote(tmp + "/server.log") + " 2>&1 < /dev/null"
+    inner = "echo $$ > " + MountainSpecHelper.quote(tmp + "/server.pid") + "; exec env MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(tmp) + " MOUNTAIN_APP_NAME=EnvMountain TASH_HTTP_WORKERS=1 " + MountainSpecHelper.quote(bin) + " > " + MountainSpecHelper.quote(tmp + "/server.log") + " 2>&1 < /dev/null"
     start = "setsid -f sh -c " + MountainSpecHelper.quote(inner)
     s = MountainSpecHelper.run(start)
     if !s.ok?
@@ -315,6 +315,20 @@ describe "mountain" do
   it "streams Server-Sent Events" do
     r = MountainSpecHelper.run("curl -sN --max-time 3 " + MountainSpecHelper.quote(state.base + "/events"))
     expect(r.output).to eq(": hello\n\ndata: one\n\nevent: tick\ndata: two")
+  end
+
+  it "runs handlers asynchronously without blocking the HTTP worker" do
+    cmd = "sh -c 'curl -s --max-time 3 " + state.base + "/slow > " + state.tmp + "/slow.out & spid=$!; sleep 0.08; t0=$(date +%s%N); curl -s --max-time 3 " + state.base + "/ > " + state.tmp + "/fast.out; t1=$(date +%s%N); wait $spid; echo $(( (t1-t0)/1000000 )) > " + state.tmp + "/elapsed.out'"
+    r = MountainSpecHelper.run(cmd)
+    expect(r.ok?).to be_true
+    expect(MountainSpecHelper.read(state.tmp + "/fast.out")).to eq("home")
+    expect(MountainSpecHelper.read(state.tmp + "/slow.out")).to eq("slow")
+    expect(MountainSpecHelper.read(state.tmp + "/elapsed.out").to_i < 300).to be_true
+  end
+
+  it "reuses keep-alive connections across asynchronous handlers" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/") + " " + MountainSpecHelper.quote(state.base + "/slow"))
+    expect(r.output).to eq("homeslow")
   end
 
   it "contains handler panics to the request or stream" do
