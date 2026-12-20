@@ -346,6 +346,19 @@ describe "mountain" do
     expect(r.output).to contain("ok")
   end
 
+  it "runs HTTP/2 handlers asynchronously and isolates panics" do
+    cmd = "sh -c 'curl -s --http2-prior-knowledge --max-time 3 " + state.base + "/slow > " + state.tmp + "/h2-slow.out & spid=$!; sleep 0.08; t0=$(date +%s%N); curl -s --http2-prior-knowledge --max-time 3 " + state.base + "/ > " + state.tmp + "/h2-fast.out; t1=$(date +%s%N); wait $spid; echo $(( (t1-t0)/1000000 )) > " + state.tmp + "/h2-elapsed.out'"
+    r = MountainSpecHelper.run(cmd)
+    expect(r.ok?).to be_true
+    expect(MountainSpecHelper.read(state.tmp + "/h2-fast.out")).to eq("home")
+    expect(MountainSpecHelper.read(state.tmp + "/h2-slow.out")).to eq("slow")
+    expect(MountainSpecHelper.read(state.tmp + "/h2-elapsed.out").to_i < 300).to be_true
+    boom = MountainSpecHelper.run("curl -s --http2-prior-knowledge --max-time 3 -o /dev/null -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/boom"))
+    expect(boom.output).to eq("500")
+    after = MountainSpecHelper.run("curl -s --http2-prior-knowledge --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
+    expect(after.output).to eq("home")
+  end
+
   it "serves WebSocket echo connections" do
     port = "18045"
     r = MountainSpecHelper.run("python3 " + MountainSpecHelper.quote(MountainSpecHelper.root + "/spec/fixtures/ws_probe.py") + " 127.0.0.1 " + port)
