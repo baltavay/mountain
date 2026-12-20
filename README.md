@@ -57,11 +57,13 @@ App::Main.new.start
   `render plain:`, `render body: ... content_type: ...`, and symbolic statuses via
   `Mountain::Status` / `Mountain::Status.code(:see_other)`.
  - View modules can be included directly into a controller; their action methods
-   return HTML strings. Register the route with `app.get_html` (also `post_html`,
-   `put_html`, `patch_html`, `delete_html`, `any_html`) and Mountain renders the
-   returned string automatically. Or return a `Mountain::Renderable` from an action
-   and use `get_view`/`post_view`/etc. Custom actions use `render`, which returns an
-   empty `String` after writing the response.
+  return HTML strings. Register the route with ordinary `app.get` / `app.post` /
+  `app.put` / `app.patch` / `app.delete` / `app.any`; a returned String is rendered
+  automatically using the negotiated format and application layout. Handlers that
+  write the response directly (`Void`, via `ctx.html`, `ctx.text`, `render`, etc.)
+  also work unchanged. Explicit helpers (`get_html`, `post_html`, `get_format`,
+  `get_view`) remain available when you want fixed HTML/format behavior or a
+  `Mountain::Renderable` view object.
 - `Mountain::HTML::DSL` (included in `Mountain::View`) provides a Lucky-style
   builder template DSL. `html do |h| ... end` yields a `Mountain::HTML::Builder`
   with block elements (`h.div class: "card" do ... end`), text elements
@@ -157,7 +159,7 @@ App::Main.new.start
   end
 
   app.layout(ApplicationLayout.new)
-  app.get_html("/profile") do |ctx|
+  app.get("/profile") do |ctx|
     ProfileController.new(ctx).show
   end
   ```
@@ -165,8 +167,8 @@ App::Main.new.start
   `app.get_html_with_layout(pattern, layout, handler)` (also `post_html_with_layout`,
   `put_html_with_layout`, `patch_html_with_layout`, `delete_html_with_layout`,
   `any_html_with_layout`) to override the layout per route or disable it with
-  `Mountain::Layouts::None.new`. `get_format`/`post_format`/etc. routes apply the layout only to
-  HTML responses; JSON/text/custom formats are not wrapped.
+  `Mountain::Layouts::None.new`. `app.get`/`post`/etc. apply the layout only to HTML
+  responses; JSON/text/custom formats are not wrapped.
 - `Mountain::Formats` / `Mountain::FormatRegistry` / `Mountain::Format` — response
   format negotiation and rendering. Built-in formats are `:html`, `:json`,
   `:text`, `:xml`, `:csv`, and `:js`. Request format precedence is path extension
@@ -192,11 +194,10 @@ App::Main.new.start
   ```
   `fmt.on(:symbol)` writes the block's returned String using that format's content
   type unless the block already wrote a response; unmatched requests get 406.
-  Register routes with `app.get_format` (also `post_format`, `put_format`,
-  `patch_format`, `delete_format`, `any_format`) so returned Strings use the
-  negotiated format's content type. Preview `format` / `format_symbol` return the
-  negotiated format on controllers, and `render_format(format, body, :created)`
-  renders with an explicit format and symbolic status.
+  Register the route with ordinary `app.get`/`post`/etc. (the `get_format` family
+  remains as an explicit alias). `format` / `format_symbol` return the negotiated
+  format on controllers, and `render_format(format, body, :created)` renders with
+  an explicit format and symbolic status.
 - Custom formats are chips. A chip implements `Mountain::Format` and registers
   itself on the app:
   ```tash

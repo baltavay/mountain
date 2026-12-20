@@ -419,11 +419,11 @@ app.get_html("/dsl/html") do |ctx|
   RenderDslController.new(ctx).custom_html
 end
 
-app.get_html("/dsl/profile") do |ctx|
+app.get("/dsl/profile") do |ctx|
   DslProfileController.new(ctx).show
 end
 
-app.get_html("/layout/profile") do |ctx|
+app.get("/layout/profile") do |ctx|
   LayoutProfileController.new(ctx).show
 end
 
@@ -431,12 +431,20 @@ app.get_html_with_layout("/layout/custom", Mountain::Layouts::None.new) do |ctx|
   LayoutProfileController.new(ctx).show
 end
 
-app.get_format("/formats") do |ctx|
+app.get("/formats") do |ctx|
   FormatsController.new(ctx).show
 end
 
-app.get_format("/formats/download") do |ctx|
+app.get("/formats/download") do |ctx|
   FormatsController.new(ctx).download
+end
+
+app.get("/string") do |ctx|
+  "get:" + ctx.query_param("name")
+end
+
+app.post("/string") do |ctx|
+  "post:" + ctx.form_param("name")
 end
 
 app.get("/fallback/thing.txt") do |ctx|
@@ -447,7 +455,7 @@ app.get("/fallback/*rest") do |ctx|
   ctx.text("wild:" + ctx.path)
 end
 
-app.get_html("/view/included") do |ctx|
+app.get("/view/included") do |ctx|
   IncludedProfileController.new(ctx).show
 end
 

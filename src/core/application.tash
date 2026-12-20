@@ -99,9 +99,11 @@ module Mountain::Application
     @router.scope(prefix)
   end
 
-  # Registers a `GET` route (also matching `HEAD`).
-  def get(pattern : String, handler : Proc(Mountain::Context, Void))
-    @router.get(pattern, handler)
+  # Registers a `GET` route (also matching `HEAD`). The handler may write the
+  # response directly (`Void`) or return a body string, which is rendered using
+  # the negotiated format and application layout.
+  def get(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_format_handler(handler))
   end
 
   # Registers a `HEAD` route.
@@ -109,34 +111,35 @@ module Mountain::Application
     @router.head(pattern, handler)
   end
 
-  # Registers a `POST` route.
-  def post(pattern : String, handler : Proc(Mountain::Context, Void))
-    @router.post(pattern, handler)
+  # Registers a `POST` route. Return a body string to auto-render it.
+  def post(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_format_handler(handler))
   end
 
-  # Registers a `PUT` route.
-  def put(pattern : String, handler : Proc(Mountain::Context, Void))
-    @router.put(pattern, handler)
+  # Registers a `PUT` route. Return a body string to auto-render it.
+  def put(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_format_handler(handler))
   end
 
-  # Registers a `PATCH` route.
-  def patch(pattern : String, handler : Proc(Mountain::Context, Void))
-    @router.patch(pattern, handler)
+  # Registers a `PATCH` route. Return a body string to auto-render it.
+  def patch(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_format_handler(handler))
   end
 
-  # Registers a `DELETE` route.
-  def delete(pattern : String, handler : Proc(Mountain::Context, Void))
-    @router.delete(pattern, handler)
+  # Registers a `DELETE` route. Return a body string to auto-render it.
+  def delete(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_format_handler(handler))
   end
 
-  # Registers an `OPTIONS` route.
-  def options(pattern : String, handler : Proc(Mountain::Context, Void))
-    @router.options(pattern, handler)
+  # Registers an `OPTIONS` route. Return a body string to auto-render it.
+  def options(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.options(pattern, render_format_handler(handler))
   end
 
-  # Registers a route accepting every HTTP method.
-  def any(pattern : String, handler : Proc(Mountain::Context, Void))
-    @router.any(pattern, handler)
+  # Registers a route accepting every HTTP method. Return a body string to
+  # auto-render it.
+  def any(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_format_handler(handler))
   end
 
   # Wraps a view-returning handler so its renderable is written as HTML when

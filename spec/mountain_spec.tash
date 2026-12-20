@@ -215,6 +215,13 @@ describe "mountain" do
     expect(r.output).to eq("<h1>Layout body</h1><div class=\"card\"><span class=\"badge\">Kim</span></div>")
   end
 
+  it "auto-renders String bodies from verb routes" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/string?name=Kim"))
+    expect(r.output).to eq("get:Kim")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'name=Ann' " + MountainSpecHelper.quote(state.base + "/string"))
+    expect(r.output).to eq("post:Ann")
+  end
+
   it "negotiates built-in and chip-registered formats" do
     hdr = state.tmp + "/fmt.hdr"
     body = state.tmp + "/fmt.body"
