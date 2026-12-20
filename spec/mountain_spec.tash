@@ -317,6 +317,15 @@ describe "mountain" do
     expect(r.output).to eq(": hello\n\ndata: one\n\nevent: tick\ndata: two")
   end
 
+  it "contains handler panics to the request or stream" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o /dev/null -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/boom"))
+    expect(r.output).to eq("500")
+    r = MountainSpecHelper.run("curl -sN --max-time 3 " + MountainSpecHelper.quote(state.base + "/sse-boom"))
+    expect(r.output).to contain(": before")
+    after = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
+    expect(after.output).to eq("home")
+  end
+
   it "serves cleartext HTTP/2 requests" do
     r = MountainSpecHelper.run("curl -s --http2-prior-knowledge --max-time 3 -i " + MountainSpecHelper.quote(state.base + "/stream/test"))
     expect(r.output).to contain("HTTP/2 200")

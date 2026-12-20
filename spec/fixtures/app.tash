@@ -540,6 +540,15 @@ app.get("/stream/test") do |ctx|
   ctx.text("ok")
 end
 
+app.get("/boom") do |ctx|
+  panic("request boom")
+end
+
+app.sse("/sse-boom") do |stream|
+  stream.comment("before")
+  panic("sse boom")
+end
+
 app.sse("/events") do |stream|
   stream.comment("hello")
   stream.write("one")
