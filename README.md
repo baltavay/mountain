@@ -258,6 +258,44 @@ App::Main.new.start
 - `Mountain::Params`, `Mountain::MethodOverride` — request parsing and
   `_method` form overrides.
 - `Mountain::PageCache` — optional in-process page cache middleware.
+- `Mountain::Environment` — active environment from `MOUNTAIN_ENV`, `TASH_ENV`,
+  or `RAILS_ENV` (default `development`) with `production?`, `development?`,
+  `test?`, and `is?(name)`.
+- `Mountain::Config` — JSON configuration loaded from `config/settings.json`,
+  `config/environments/<env>.json`, then `config/mountain.json`; dotted keys,
+  sections, integer/boolean accessors, and `MOUNTAIN_*` environment overrides
+  (`MOUNTAIN_APP_NAME` for `app.name`). `app.configure(root)` loads config,
+  credentials, database config, and i18n together.
+- `Mountain::Credentials` — AES-256-GCM encrypted credential store
+  (`config/credentials/<env>.json.enc` with `config/master.key` or
+  `config/credentials/<env>.key` or `MOUNTAIN_MASTER_KEY`). Supports
+  `dig("service.token")`, `get`, `get_int`, `get_bool`, `secret_key_base`,
+  `save_json`, and static `encrypt`/`decrypt` helpers.
+- `Mountain::DatabaseConfig` — environment-aware database settings from
+  `config/database.json` (primary or named connections; `TASH_DB` and
+  `DATABASE_URL=sqlite3:path` overrides), with `open`/`open_named` returning
+  `Result(Int, String)`.
+- `Mountain::I18n` + `Mountain::I18nMiddleware` — locale files under
+  `config/locales/<locale>.json` (flat or locale-wrapped JSON), `config/i18n.json`
+  defaults/available locales/fallbacks, `?locale=`, cookie and
+  `Accept-Language` resolution, dotted keys, and `%{name}` interpolation via
+  `ctx.t(key)` / `translate_param`.
+- `Mountain::CSP` + `Mountain::CSPMiddleware` — configurable
+  `Content-Security-Policy` (`Report-Only` optional) with directive helpers,
+  optional per-request nonces (`with_nonce`, `ctx.attr("csp_nonce")`), and
+  `app.csp(policy)`. The runtime no longer hardcodes a CSP header.
+- `Mountain::MiddlewareStack` — Rails-like stack configuration on
+  `app.middleware`: `use(mw, name)`, `insert_before`, `insert_after`, `swap`,
+  `delete`, `clear`, and `names_copy`.
+- Streaming and realtime routes:
+  - `app.sse("/events") do |stream| ... end` — chunked `text/event-stream`
+    response; `Mountain::SSEStream` exposes `write`, `event`, `comment`, `retry`,
+    `close`, and `closed?`. Handlers run on a dedicated connection thread.
+  - `app.websocket("/ws") do |ws| ... end` — RFC 6455 upgrade and frame handling;
+    `Mountain::WebSocket` exposes `send_text`, `send_binary`, `receive` (blocking;
+    `""` on close), `close`, and `closed?`.
+  - `app.enable_http2(true)` — cleartext HTTP/2 (`h2c` prior knowledge) through
+    libnghttp2. Normal HTTP/1.1 clients on the same port are unaffected.
 
 Mountain uses a `Std::App::Application` trait bridge so `Mountain::Application`
 can be mounted on the HTTP server without handler closures capturing locals.

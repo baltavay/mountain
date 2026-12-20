@@ -11,6 +11,9 @@ module Mountain::Context
   # Per-application response format registry.
   formats : Mountain::FormatRegistry
 
+  # Translation catalog used by `ctx.t`.
+  translator : Mountain::I18n
+
   # Negotiated request format.
   format : Mountain::Format
 
@@ -94,7 +97,8 @@ module Mountain::Context
 
   # Builds a context from the underlying HTTP request/response pair.
   def initialize(@http : Std::Http::Context,
-    formats : Mountain::FormatRegistry = Mountain::Formats.default_registry())
+    formats : Mountain::FormatRegistry = Mountain::Formats.default_registry(),
+    translator : Mountain::I18n = Mountain::I18n.new())
     @request = @http.request
     @response = @http.response
     @method = Mountain::Params.normalize_method(@request.method)
@@ -123,6 +127,7 @@ module Mountain::Context
     end
     @cookies = Mountain::Params.parse_cookies(@request.cookies) if @request.cookies.length > 0
     @formats = formats
+    @translator = translator
     @format = @formats.default
     @format_known = true
     @format_from_path = false
@@ -302,6 +307,16 @@ module Mountain::Context
   # Returns the current response headers as a mutable collection.
   def response_headers : Std::Http::Headers
     @response.headers_obj
+  end
+
+  # Sets the active locale for translations.
+  def set_locale(locale : String)
+    @locale = locale
+  end
+
+  # Translates a key for the active locale.
+  def t(key : String, fallback : String = "") : String
+    @translator.translate(@locale, key, fallback)
   end
 
   # Returns a request attribute or an empty string.

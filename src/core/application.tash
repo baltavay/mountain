@@ -13,8 +13,23 @@ module Mountain::Application
   # Default HTML page layout applied by automatic view route helpers.
   page_layout : Mountain::Layout
 
-  # Global middleware applied to every matched route.
-  middlewares : Array(Mountain::Middleware)
+  # Configurable global middleware stack.
+  middleware_stack : Mountain::MiddlewareStack
+
+  # Translation catalog shared by request contexts.
+  i18n : Mountain::I18n
+
+  # Application configuration loaded from `config/*.json` and ENV.
+  app_config : Mountain::Config
+
+  # Credential store loaded from encrypted credentials.
+  credentials : Mountain::Credentials
+
+  # Environment-aware database configuration.
+  database_config : Mountain::DatabaseConfig
+
+  # Enables cleartext HTTP/2 when the server starts.
+  http2_enabled : Bool
 
   # Hooks run before route resolution (auth gates, method overrides, etc.).
   before_routing_hooks : Array(Proc(Mountain::Context, Void))
@@ -33,7 +48,12 @@ module Mountain::Application
     @router = Mountain::Router.new("")
     @formats = Mountain::Formats.default_registry()
     @page_layout = Mountain::Layouts::None.new()
-    @middlewares = []
+    @middleware_stack = Mountain::MiddlewareStack.new
+    @i18n = Mountain::I18n.new
+    @app_config = Mountain::Config.new
+    @credentials = Mountain::Credentials.new
+    @database_config = Mountain::DatabaseConfig.new
+    @http2_enabled = false
     @before_routing_hooks = []
     @static_root = ""
     nf : Proc(Mountain::Context, Void) = proc do |ctx|
@@ -59,9 +79,48 @@ module Mountain::Application
     @page_layout = page_layout
   end
 
-  # Adds global middleware.
+  # Returns the mutable configurable middleware stack.
+  def middleware : Mountain::MiddlewareStack
+    @middleware_stack
+  end
+
+  # Adds global middleware to the stack.
   def use(middleware : Mountain::Middleware)
-    @middlewares.push(middleware)
+    @middleware_stack.use(middleware)
+  end
+
+  # Adds a named global middleware entry.
+  def use_named(middleware : Mountain::Middleware, name : String)
+    @middleware_stack.use(middleware, name)
+  end
+
+  # Adds a CSP middleware for `policy`.
+  def csp(policy : Mountain::CSP)
+    @middleware_stack.use(Mountain::CSPMiddleware.new(policy), "csp")
+  end
+
+  # Replaces the shared translation catalog.
+  def set_i18n(i18n : Mountain::I18n)
+    @i18n = i18n
+  end
+
+  # Replaces the application configuration.
+  def set_config(config : Mountain::Config)
+    @app_config = config
+  end
+
+  # Reloads config, credentials, database config, and i18n from `root`.
+  def configure(root : String = ".")
+    @app_config = Mountain::Config.new(root)
+    env = @app_config.environment
+    @credentials = Mountain::Credentials.new(root, env)
+    @database_config = Mountain::DatabaseConfig.new(root, env)
+    @i18n = Mountain::I18n.new(root)
+  end
+
+  # Enables cleartext HTTP/2 support on the server.
+  def enable_http2(enabled : Bool = true)
+    @http2_enabled = enabled
   end
 
   # Adds a callback that runs before matched route handlers.
@@ -260,6 +319,34 @@ module Mountain::Application
     @router.any(pattern, render_html_layout_handler(layout, handler))
   end
 
+  # Registers a Server-Sent Events route. `handler` runs on a dedicated
+  # connection thread and receives an `Mountain::SSEStream`.
+  def sse(pattern : String, handler : Proc(Mountain::SSEStream, Void))
+    @router.get(pattern, proc do |ctx|
+      ok = ctx.http.start_stream(proc do |handle|
+        handler.call(Mountain::SSEStream.new(handle))
+      end, "text/event-stream", "Cache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n")
+      if !ok
+        ctx.response.status = 500
+        ctx.text("stream unavailable")
+      end
+    end)
+  end
+
+  # Registers a WebSocket route. `handler` runs on a dedicated connection
+  # thread and receives an `Mountain::WebSocket`.
+  def websocket(pattern : String, handler : Proc(Mountain::WebSocket, Void))
+    @router.get(pattern, proc do |ctx|
+      ok = ctx.http.start_websocket(proc do |handle|
+        handler.call(Mountain::WebSocket.new(handle))
+      end)
+      if !ok
+        ctx.response.status = 426
+        ctx.text("Upgrade Required")
+      end
+    end)
+  end
+
   # Registers a GET route returning a body rendered for the request format.
   def get_format(pattern : String, handler : Proc(Mountain::Context, String))
     @router.get(pattern, render_format_handler(handler))
@@ -336,7 +423,7 @@ module Mountain::Application
   def handle(http : Std::Http::Context)
     return if Std::Http.serve_static(http, @static_root, http.request.path) if @static_root != ""
 
-    ctx = Mountain::Context.new(http, @formats)
+    ctx = Mountain::Context.new(http, @formats, @i18n)
     begin
       Mountain::MethodOverride.apply(ctx)
       dispatch(ctx)
@@ -418,12 +505,13 @@ module Mountain::Application
       return
     end
     route = @router.routes[idx]
-    if @middlewares.length == 0
+    global = @middleware_stack.to_a
+    if global.length == 0
       Mountain::Pipeline.run(route.middlewares, ctx, route.handler)
       return
     end
     mws : Array(Mountain::Middleware) = []
-    @middlewares.each do |m|
+    global.each do |m|
       mws.push(m)
     end
     route.middlewares.each do |m|
@@ -437,6 +525,9 @@ module Mountain::Application
     Std::App.set_application(self)
     server = Std::Http::Server.new do |context|
       Std::App.application.handle(context)
+    end
+    if @http2_enabled
+      server.enable_http2(true)
     end
     address = server.bind_tcp(port)
     puts "Listening on http://#{address}"

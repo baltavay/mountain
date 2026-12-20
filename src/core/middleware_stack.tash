@@ -1,0 +1,124 @@
+# Configurable middleware stack with Rails-like insert/swap/delete operations.
+module Mountain::MiddlewareStack
+  items : Array(Mountain::Middleware)
+
+  names : Array(String)
+
+  def initialize
+    @items = []
+    @names = []
+  end
+
+  def self.default_name(index : Int) : String
+    "middleware_" + "#{index}"
+  end
+
+  def length : Int
+    @items.length
+  end
+
+  def to_a : Array(Mountain::Middleware)
+    out : Array(Mountain::Middleware) = []
+    i = 0
+    while i < @items.length
+      out.push(@items[i])
+      i = i + 1
+    end
+    out
+  end
+
+  def names_copy : Array(String)
+    out = Array(String).new(0, "")
+    i = 0
+    while i < @names.length
+      out.push(@names[i])
+      i = i + 1
+    end
+    out
+  end
+
+  # Appends middleware; returns its configured name.
+  def use(middleware : Mountain::Middleware, name : String = "") : String
+    n = name
+    n = Mountain::MiddlewareStack.default_name(@items.length) if n == ""
+    @items.push(middleware)
+    @names.push(n)
+    n
+  end
+
+  def index_of(name : String) : Int
+    i = 0
+    while i < @names.length
+      return i if @names[i] == name
+      i = i + 1
+    end
+    -1
+  end
+
+  def insert_before(target : String, middleware : Mountain::Middleware,
+    name : String = "") : Bool
+    idx = self.index_of(target)
+    return false if idx < 0
+    n = name
+    n = Mountain::MiddlewareStack.default_name(@items.length) if n == ""
+    new_items : Array(Mountain::Middleware) = []
+    new_names = Array(String).new(0, "")
+    i = 0
+    while i < @items.length
+      if i == idx
+        new_items.push(middleware)
+        new_names.push(n)
+      end
+      new_items.push(@items[i])
+      new_names.push(@names[i])
+      i = i + 1
+    end
+    @items = new_items
+    @names = new_names
+    true
+  end
+
+  def insert_after(target : String, middleware : Mountain::Middleware,
+    name : String = "") : Bool
+    idx = self.index_of(target)
+    return false if idx < 0
+    return self.insert_before(@names[idx + 1], middleware, name) if idx + 1 < @names.length
+    n = name
+    n = Mountain::MiddlewareStack.default_name(@items.length) if n == ""
+    @items.push(middleware)
+    @names.push(n)
+    true
+  end
+
+  def swap(target : String, middleware : Mountain::Middleware,
+    name : String = "") : Bool
+    idx = self.index_of(target)
+    return false if idx < 0
+    @items[idx] = middleware
+    @names[idx] = name if name != ""
+    true
+  end
+
+  def delete(target : String) : Bool
+    idx = self.index_of(target)
+    return false if idx < 0
+    new_items : Array(Mountain::Middleware) = []
+    new_names = Array(String).new(0, "")
+    i = 0
+    while i < @items.length
+      if i != idx
+        new_items.push(@items[i])
+        new_names.push(@names[i])
+      end
+      i = i + 1
+    end
+    @items = new_items
+    @names = new_names
+    true
+  end
+
+  def clear
+    @items = []
+    @names = []
+  end
+end

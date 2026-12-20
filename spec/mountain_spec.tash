@@ -9,6 +9,13 @@ describe "mountain" do
     tmp = state.tmp
     state.base = "http://127.0.0.1:18045"
     MountainSpecHelper.write(tmp + "/public/css/probe.css", "body { color: red; }\n")
+    MountainSpecHelper.write(tmp + "/config/settings.json", "{\"app\":{\"name\":\"Mountain\"},\"retries\":3}")
+    MountainSpecHelper.write(tmp + "/config/environments/development.json", "{\"env_only\":\"dev-env\"}")
+    MountainSpecHelper.write(tmp + "/config/database.json", "{\"development\":{\"primary\":{\"adapter\":\"sqlite3\",\"database\":\"" + tmp + "/mvc.db\"}}}")
+    MountainSpecHelper.write(tmp + "/config/i18n.json", "{\"default_locale\":\"en\",\"available_locales\":\"en,ru\",\"fallbacks\":true}")
+    MountainSpecHelper.write(tmp + "/config/locales/en.json", "{\"greeting\":\"Hello\",\"welcome\":\"Hi %{name}\"}")
+    MountainSpecHelper.write(tmp + "/config/locales/ru.json", "{\"greeting\":\"Привет\"}")
+    MountainSpecHelper.write(tmp + "/config/master.key", "spec-master-key")
     rdb = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(tmp + "/mvc.db") + " \"create table widgets (id integer primary key, name text); insert into widgets (name) values ('a'), ('b');\"")
     if !rdb.ok?
       MountainSpecHelper.fail_with("db setup", rdb.output)
@@ -19,7 +26,7 @@ describe "mountain" do
     if !c.ok?
       MountainSpecHelper.fail_with("compile app", c.output)
     end
-    inner = "echo $$ > " + MountainSpecHelper.quote(tmp + "/server.pid") + "; exec env MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(tmp) + " " + MountainSpecHelper.quote(bin) + " > " + MountainSpecHelper.quote(tmp + "/server.log") + " 2>&1 < /dev/null"
+    inner = "echo $$ > " + MountainSpecHelper.quote(tmp + "/server.pid") + "; exec env MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(tmp) + " MOUNTAIN_APP_NAME=EnvMountain " + MountainSpecHelper.quote(bin) + " > " + MountainSpecHelper.quote(tmp + "/server.log") + " 2>&1 < /dev/null"
     start = "setsid -f sh -c " + MountainSpecHelper.quote(inner)
     s = MountainSpecHelper.run(start)
     if !s.ok?
@@ -259,6 +266,68 @@ describe "mountain" do
     expect(r.output).to eq("{\"name\":\"\"}")
     r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -w '%{http_code}' -H 'Accept: image/png' " + MountainSpecHelper.quote(state.base + "/formats"))
     expect(r.output).to eq("406")
+  end
+
+  it "loads environment configuration and environment overrides" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/config"))
+    expect(r.output).to eq("EnvMountain|dev-env|3")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/env"))
+    expect(r.output).to eq("development|prod=false")
+  end
+
+  it "configures i18n locales, fallback and interpolation" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/i18n"))
+    expect(r.output).to eq("en|Hello|fallback|Hi Kim")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/i18n?locale=ru"))
+    expect(r.output).to eq("ru|Привет|fallback|Hi Kim")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -H 'Accept-Language: ru-RU,ru;q=0.9' " + MountainSpecHelper.quote(state.base + "/i18n"))
+    expect(r.output).to eq("ru|Привет|fallback|Hi Kim")
+  end
+
+  it "applies configured CSP headers and nonces" do
+    hdr = state.tmp + "/csp.hdr"
+    body = state.tmp + "/csp.body"
+    r = MountainSpecHelper.run("curl -s --max-time 3 -D " + MountainSpecHelper.quote(hdr) + " -o " + MountainSpecHelper.quote(body) + " " + MountainSpecHelper.quote(state.base + "/csp"))
+    h = MountainSpecHelper.read(hdr).downcase
+    b = MountainSpecHelper.read(body)
+    expect(h).to contain("content-security-policy: default-src 'self'; script-src 'self' 'nonce-")
+    expect(h).to contain("style-src 'self' 'unsafe-inline'")
+    expect(b).to contain("nonce=")
+  end
+
+  it "supports middleware stack insert, swap and delete" do
+    hdr = state.tmp + "/stack.hdr"
+    r = MountainSpecHelper.run("curl -s --max-time 3 -D " + MountainSpecHelper.quote(hdr) + " " + MountainSpecHelper.quote(state.base + "/stack"))
+    expect(r.output).to eq("stack=BD")
+    expect(MountainSpecHelper.read(hdr)).to contain("X-Stack: BD")
+  end
+
+  it "loads database configuration and encrypted credentials" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/database"))
+    expect(r.output).to eq("db=" + state.tmp + "/mvc.db|adapter=sqlite3")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/credentials"))
+    expect(r.output).to eq("saved=true|token=secret-token|missing=none")
+    encrypted = MountainSpecHelper.read(state.tmp + "/config/credentials/development.json.enc")
+    expect(encrypted).to contain("\"nonce\"")
+    expect(encrypted).to_not contain("secret-token")
+  end
+
+  it "streams Server-Sent Events" do
+    r = MountainSpecHelper.run("curl -sN --max-time 3 " + MountainSpecHelper.quote(state.base + "/events"))
+    expect(r.output).to eq(": hello\n\ndata: one\n\nevent: tick\ndata: two")
+  end
+
+  it "serves cleartext HTTP/2 requests" do
+    r = MountainSpecHelper.run("curl -s --http2-prior-knowledge --max-time 3 -i " + MountainSpecHelper.quote(state.base + "/stream/test"))
+    expect(r.output).to contain("HTTP/2 200")
+    expect(r.output).to contain("ok")
+  end
+
+  it "serves WebSocket echo connections" do
+    port = "18045"
+    r = MountainSpecHelper.run("python3 " + MountainSpecHelper.quote(MountainSpecHelper.root + "/spec/fixtures/ws_probe.py") + " 127.0.0.1 " + port)
+    expect(r.output).to contain("HTTP/1.1 101")
+    expect(r.output).to contain("echo:hello")
   end
 
   it "caches GET pages and negotiates gzip responses" do

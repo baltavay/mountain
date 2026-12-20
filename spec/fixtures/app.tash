@@ -11,6 +11,27 @@ module AddHeader
   end
 end
 
+module StackOrderMiddleware
+  include Mountain::Middleware
+  label : String
+
+  def initialize(@label : String)
+  end
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    ctx.set_header("X-Stack", ctx.get_header("X-Stack") + @label)
+    nxt.call
+  end
+end
+
+module SampleCSP
+  include Mountain::Middleware
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    ctx.set_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-abc'")
+    nxt.call
+  end
+end
+
 module ProbeView
   include Mountain::View
   def render(name : String) : String
@@ -305,11 +326,27 @@ module FormatsController
 end
 
 app = Mountain::Application.new
+app.configure(root)
 app.register_format(PdfFormat.new)
 app.layout(SpecLayout.new)
 app.use(AddHeader.new)
 app.static(root + "/public")
+spec_i18n = app.i18n
+app.use(Mountain::I18nMiddleware.new(spec_i18n))
 app.use(Mountain::PageCache.new("mtspec|"))
+app.middleware.use(StackOrderMiddleware.new("B"), "stack_b")
+app.middleware.insert_before("stack_b", StackOrderMiddleware.new("A"), "stack_a")
+app.middleware.insert_after("stack_b", StackOrderMiddleware.new("C"), "stack_c")
+app.middleware.swap("stack_c", StackOrderMiddleware.new("D"), "stack_d")
+app.middleware.delete("stack_a")
+
+csp_policy = Mountain::CSP.new(false)
+csp_policy.default_src("'self'")
+csp_policy.script_src("'self'")
+csp_policy.style_src("'self' 'unsafe-inline'")
+csp_policy.with_nonce("script-src")
+app.csp(csp_policy)
+app.enable_http2(true)
 
 app.get("/") do |ctx|
   ctx.html("home")
@@ -461,6 +498,60 @@ end
 
 app.get_html("/view/custom") do |ctx|
   IncludedProfileController.new(ctx).custom
+end
+
+app.get("/config") do |ctx|
+  ctx.text(app.app_config.get("app.name") + "|" + app.app_config.get("env_only") + "|" + "#{app.app_config.get_int("retries", 0)}")
+end
+
+app.get("/i18n") do |ctx|
+  ctx.text(ctx.locale + "|" + ctx.t("greeting") + "|" + ctx.t("missing", "fallback") + "|" + ctx.translator.translate_param(ctx.locale, "welcome", "name", "Kim"))
+end
+
+app.get("/csp") do |ctx|
+  ctx.text("csp=" + ctx.get_header("Content-Security-Policy") + "|nonce=" + ctx.attr("csp_nonce"))
+end
+
+app.get("/stack") do |ctx|
+  ctx.text("stack=" + ctx.get_header("X-Stack"))
+end
+
+app.get("/env") do |ctx|
+  ctx.text(Mountain::Environment.name + "|prod=" + "#{Mountain::Environment.production?}")
+end
+
+app.get("/database") do |ctx|
+  res = app.database_config.open
+  if res.ok?
+    ctx.text("db=" + app.database_config.database_path + "|adapter=" + app.database_config.adapter_name)
+  else
+    ctx.text("db-err=" + res.error)
+  end
+end
+
+app.get("/credentials") do |ctx|
+  creds = Mountain::Credentials.new(root)
+  ok = creds.save_json("{\"service\":{\"token\":\"secret-token\"}}")
+  fresh = Mountain::Credentials.new(root)
+  ctx.text("saved=#{ok}|token=" + fresh.dig("service.token") + "|missing=" + fresh.dig("service.missing", "none"))
+end
+
+app.get("/stream/test") do |ctx|
+  ctx.text("ok")
+end
+
+app.sse("/events") do |stream|
+  stream.comment("hello")
+  stream.write("one")
+  Std::Time.sleep_ms(20)
+  stream.event("tick", "two")
+  stream.close
+end
+
+app.websocket("/ws") do |ws|
+  msg = ws.receive
+  ws.send_text("echo:" + msg)
+  ws.close(1000, "bye")
 end
 
 app.run(18045)
