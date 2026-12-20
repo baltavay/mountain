@@ -1,0 +1,8 @@
+# No-op renderable returned after an action already wrote a response.
+module Mountain::EmptyView
+  include Mountain::Renderable
+
+  def render : String
+    ""
+  end
+end

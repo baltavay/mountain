@@ -88,6 +88,40 @@ module AccountController
   end
 end
 
+module RenderDslView
+  include Mountain::Renderable
+
+  name : String
+
+  def initialize(@name : String)
+  end
+
+  def render : String
+    "<p>" + Mountain::HTML.esc(@name) + "</p>"
+  end
+end
+
+module RenderDslController
+  include Mountain::Controller
+
+  ctx : Mountain::Context
+
+  def initialize(@ctx : Mountain::Context)
+  end
+
+  def show : Mountain::Renderable
+    RenderDslView.new(query_param("name"))
+  end
+
+  def custom : Mountain::Renderable
+    render text: 'Saved', status: :see_other
+  end
+
+  def custom_html : Mountain::Renderable
+    render html: "<strong>custom-html</strong>", status: :accepted
+  end
+end
+
 app = Mountain::Application.new
 app.use(AddHeader.new)
 app.static(root + "/public")
@@ -187,6 +221,18 @@ end
 
 app.get("/gzip-probe") do |ctx|
   ctx.html("cache-me-0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz")
+end
+
+app.get_view("/dsl/view") do |ctx|
+  RenderDslController.new(ctx).show
+end
+
+app.get_view("/dsl/render") do |ctx|
+  RenderDslController.new(ctx).custom
+end
+
+app.get_view("/dsl/html") do |ctx|
+  RenderDslController.new(ctx).custom_html
 end
 
 app.run(18045)

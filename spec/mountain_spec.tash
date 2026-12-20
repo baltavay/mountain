@@ -176,6 +176,21 @@ describe "mountain" do
     expect(r.output).to eq("200")
   end
 
+
+  it "renders view-returning controller actions automatically" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/dsl/view?name=Ann"))
+    expect(r.output).to eq("<p>Ann</p>")
+  end
+
+  it "supports Rails-style render kwargs with symbol statuses" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(state.tmp + "/dsl.body") + " -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/dsl/render"))
+    expect(r.output).to eq("303")
+    expect(MountainSpecHelper.read(state.tmp + "/dsl.body")).to eq("Saved")
+    r2 = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(state.tmp + "/dsl.html") + " -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/dsl/html"))
+    expect(r2.output).to eq("202")
+    expect(MountainSpecHelper.read(state.tmp + "/dsl.html")).to eq("<strong>custom-html</strong>")
+  end
+
   it "caches GET pages and negotiates gzip responses" do
     plain = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
     expect(plain.output).to eq("home")

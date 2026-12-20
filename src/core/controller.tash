@@ -213,31 +213,69 @@ module Mountain::Controller
     @ctx.redirect(location, code)
   end
 
-  # Renders a renderable view object as HTML.
-  def render(view : Mountain::Renderable, status : Int = 200)
+  # Rails-style render DSL.
+  # Examples:
+  #   render text: "Done", status: :see_other
+  #   render html: "<h1>Hi</h1>"
+  #   render json: "{\"ok\":true}"
+  #   render body: "raw", content_type: "text/csv", status: :created
+  #   render MyView.new(query_param("name"))
+  # The status accepts a Symbol; pass a configured view object for templates.
+  def render(view : Mountain::Renderable = Mountain::EmptyView.new,
+    text : String = "", html : String = "", plain : String = "",
+    json : String = "", body : String = "", content_type : String = "",
+    status : Symbol = :ok, location : String = "") : Mountain::Renderable
+    code = Mountain::Status.code(status)
+    if location != ""
+      @ctx.redirect(location, code)
+    elsif text != "" || plain != ""
+      body_text = text
+      body_text = plain if body_text == ""
+      render_body(body_text, "text/plain; charset=utf-8", code)
+    elsif html != ""
+      render_body(html, "text/html; charset=utf-8", code)
+    elsif json != ""
+      render_body(json, "application/json; charset=utf-8", code)
+    elsif body != ""
+      ct = content_type
+      ct = "text/html; charset=utf-8" if ct == ""
+      render_body(body, ct, code)
+    else
+      render_body(view.render, "text/html; charset=utf-8", code)
+    end
+    Mountain::EmptyView.new
+  end
+
+  # Renders a renderable view object as HTML using a symbolic status.
+  def render_view(view : Mountain::Renderable, status : Symbol = :ok) : Mountain::Renderable
+    render(view, status: status)
+  end
+
+  # Renders a renderable view object as HTML with a numeric status.
+  def render_with_status(view : Mountain::Renderable, status : Int) : Void
     @ctx.response.status = status
     @ctx.html(view.render)
   end
 
-  # Renders an HTML response with the given status.
+  # Renders an HTML response with the given numeric status.
   def render_html(body : String, status : Int = 200)
     @ctx.response.status = status
     @ctx.html(body)
   end
 
-  # Renders a plain-text response with the given status.
+  # Renders a plain-text response with the given numeric status.
   def render_text(body : String, status : Int = 200)
     @ctx.response.status = status
     @ctx.text(body)
   end
 
-  # Renders a raw JSON string response with the given status.
+  # Renders a raw JSON string response with the given numeric status.
   def render_json(body : String, status : Int = 200)
     @ctx.response.status = status
     @ctx.json_string(body)
   end
 
-  # Renders a response body with an explicit content type and status.
+  # Renders a response body with an explicit content type and numeric status.
   def render_body(body : String, content_type : String, status : Int = 200)
     @ctx.response.status = status
     @ctx.response.content_type = content_type
@@ -261,13 +299,15 @@ module Mountain::Controller
   end
 
   # Redirects with optional notice/alert flash query parameters.
-  def redirect_to(location : String, notice : String = "", alert : String = "")
+  def redirect_to(location : String, notice : String = "", alert : String = "",
+    status : Symbol = :see_other) : Void
+    code = Mountain::Status.code(status)
     if alert != ""
-      Mountain::Response.redirect(@ctx.http, location, "err", alert)
+      Mountain::Response.redirect_with_status(@ctx.http, location, "err", alert, code)
     elsif notice != ""
-      Mountain::Response.redirect(@ctx.http, location, "msg", notice)
+      Mountain::Response.redirect_with_status(@ctx.http, location, "msg", notice, code)
     else
-      Mountain::Response.redirect(@ctx.http, location, "", "")
+      Mountain::Response.redirect_with_status(@ctx.http, location, "", "", code)
     end
   end
 

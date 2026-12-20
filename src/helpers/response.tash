@@ -24,13 +24,19 @@ module Mountain::Response
   # Redirects with an optional `kind=message` flash query parameter.
   def self.redirect(context : Std::Http::Context, location : String, kind : String,
     message : String)
+    Mountain::Response.redirect_with_status(context, location, kind, message, 303)
+  end
+
+  # Redirects with a custom status code (default 303).
+  def self.redirect_with_status(context : Std::Http::Context, location : String,
+    kind : String, message : String, status : Int)
     url = location
     if message != ""
       sep = "?"
       sep = "&" if location.index_of("?") >= 0
       url = location + sep + kind + "=" + Std::Url.encode(message)
     end
-    context.response.status = 303
+    context.response.status = status
     context.response.content_type = "text/html; charset=utf-8"
     context.response.body = ""
     context.response.headers = "Location: " + url + "\r\n"

@@ -120,6 +120,47 @@ module Mountain::Application
     @router.any(pattern, handler)
   end
 
+  # Wraps a view-returning handler so its renderable is written as HTML when
+  # the action did not already write a response.
+  def render_view_handler(handler : Proc(Mountain::Context, Mountain::Renderable)) : Proc(Mountain::Context, Void)
+    proc do |ctx|
+      view = handler.call(ctx)
+      if ctx.response.status == 200 && ctx.response.body == ""
+        ctx.html(view.render)
+      end
+    end
+  end
+
+  # Registers a GET route that automatically renders a returned Renderable.
+  def get_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.get(pattern, render_view_handler(handler))
+  end
+
+  # Registers a POST route that automatically renders a returned Renderable.
+  def post_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.post(pattern, render_view_handler(handler))
+  end
+
+  # Registers a PUT route that automatically renders a returned Renderable.
+  def put_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.put(pattern, render_view_handler(handler))
+  end
+
+  # Registers a PATCH route that automatically renders a returned Renderable.
+  def patch_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.patch(pattern, render_view_handler(handler))
+  end
+
+  # Registers a DELETE route that automatically renders a returned Renderable.
+  def delete_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.delete(pattern, render_view_handler(handler))
+  end
+
+  # Registers an any-method route that automatically renders a returned Renderable.
+  def any_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.any(pattern, render_view_handler(handler))
+  end
+
   # Registers Rails-style RESTful resource routes.
   def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
     only : String = "", except : String = "")

@@ -50,7 +50,14 @@ App::Main.new.start
 - `Mountain::Context` — per-request params, cookies, headers, attributes,
   response helpers and halt state.
 - `Mountain::Controller`, `Mountain::View`, `Mountain::Model` — fieldless MVC
-  helper mixins for resource modules.
+  helper mixins for resource modules. Controllers support a Rails-style render DSL:
+  `render text: "Saved", status: :see_other`, `render html:`, `render json:`,
+  `render plain:`, `render body: ... content_type: ...`, and symbolic statuses via
+  `Mountain::Status` / `Mountain::Status.code(:see_other)`.
+- View-returning actions can omit `render`: declare `def show : Mountain::Renderable`
+  returning a view object, and register the route with `app.get_view` (also
+  `post_view`, `put_view`, `patch_view`, `delete_view`, `any_view`). The returned
+  view is rendered automatically unless the action already wrote a response.
 - `Mountain::DB`, `Mountain::JSON`, `Mountain::HTML`, `Mountain::Strings`,
   `Mountain::Time`, `Mountain::Uploads` — application helpers.
 - `Mountain::Session` — signed session tokens and cookie header helpers.
