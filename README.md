@@ -62,3 +62,16 @@ App::Main.new.start
 
 Mountain uses a `Std::App::Application` trait bridge so `Mountain::Application`
 can be mounted on the HTTP server without handler closures capturing locals.
+
+## Tests
+
+Mountain's suite is written with the Tash spec framework:
+
+```sh
+./test.sh                 # runs all spec/**/*_spec.tash via `tashc spec`
+./test.sh --release       # compile the spec binary with --release
+./test.sh -e page-cache   # filter examples
+```
+
+`test.sh` delegates to the sibling Tash compiler (`../crystal/rubytest/build/tashc`
+by default, override with `TASHC=`).

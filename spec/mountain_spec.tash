@@ -1,0 +1,192 @@
+require "./support/spec_helper"
+require "./support/state"
+
+state = MountainSpecState.new
+
+describe "mountain" do
+  before_all do
+    state.tmp = MountainSpecHelper.tmpdir
+    tmp = state.tmp
+    state.base = "http://127.0.0.1:18045"
+    MountainSpecHelper.write(tmp + "/public/css/probe.css", "body { color: red; }\n")
+    rdb = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(tmp + "/mvc.db") + " \"create table widgets (id integer primary key, name text); insert into widgets (name) values ('a'), ('b');\"")
+    if !rdb.ok?
+      MountainSpecHelper.fail_with("db setup", rdb.output)
+    end
+    bin = tmp + "/app"
+    src = MountainSpecHelper.root + "/spec/fixtures/app.tash"
+    c = MountainSpecHelper.run(MountainSpecHelper.quote(MountainSpecHelper.tashc) + " --release " + MountainSpecHelper.quote(src) + " -o " + MountainSpecHelper.quote(bin))
+    if !c.ok?
+      MountainSpecHelper.fail_with("compile app", c.output)
+    end
+    inner = "echo $$ > " + MountainSpecHelper.quote(tmp + "/server.pid") + "; exec env MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(tmp) + " " + MountainSpecHelper.quote(bin) + " > " + MountainSpecHelper.quote(tmp + "/server.log") + " 2>&1 < /dev/null"
+    start = "setsid -f sh -c " + MountainSpecHelper.quote(inner)
+    s = MountainSpecHelper.run(start)
+    if !s.ok?
+      MountainSpecHelper.fail_with("start server", s.output)
+    end
+    ready = false
+    i = 0
+    while i < 100 && !ready
+      probe = MountainSpecHelper.run("curl -s --max-time 1 " + MountainSpecHelper.quote(state.base + "/"))
+      if probe.output == "home"
+        ready = true
+      else
+        MountainSpecHelper.run("sleep 0.05")
+      end
+      i = i + 1
+    end
+    if !ready
+      MountainSpecHelper.fail_with("server ready", MountainSpecHelper.read(tmp + "/server.log"))
+    end
+  end
+
+  after_all do
+    if state.tmp != ""
+      MountainSpecHelper.run("cd " + MountainSpecHelper.quote(state.tmp) + " && if [ -f server.pid ]; then kill $(cat server.pid) 2>/dev/null || true; fi")
+      MountainSpecHelper.run("sleep 0.1")
+      MountainSpecHelper.rm_rf(state.tmp)
+    end
+  end
+
+  it "serves the root route" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
+    expect(r.output).to eq("home")
+  end
+
+  it "renders controller and view" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/mvc?name=Bob"))
+    expect(r.output).to eq("<p>Bob</p>")
+  end
+
+  it "renders resource views" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/view"))
+    expect(r.output).to eq("resource-view")
+  end
+
+  it "handles resource index" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/items"))
+    expect(r.output).to eq("items")
+  end
+
+  it "handles resource show" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/items/7"))
+    expect(r.output).to eq("item 7")
+  end
+
+  it "handles resource new" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/items/new"))
+    expect(r.output).to eq("new")
+  end
+
+  it "handles resource create with redirect" do
+    hdr = state.tmp + "/res_create.hdr"
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o /dev/null -D " + MountainSpecHelper.quote(hdr) + " -w '%{http_code}' -X POST " + MountainSpecHelper.quote(state.base + "/items"))
+    expect(r.output).to eq("303")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("location: /items?msg=created")
+  end
+
+  it "handles resource edit" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o /dev/null -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/items/7/edit"))
+    expect(r.output).to eq("204")
+  end
+
+  it "handles resource update" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X PATCH " + MountainSpecHelper.quote(state.base + "/items/8"))
+    expect(r.output).to eq("updated 8")
+  end
+
+  it "handles resource destroy" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o /dev/null -w '%{http_code}' -X DELETE " + MountainSpecHelper.quote(state.base + "/items/9"))
+    expect(r.output).to eq("204")
+  end
+
+  it "handles singular resource show" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/account"))
+    expect(r.output).to eq("account")
+  end
+
+  it "handles singular resource update" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X PATCH " + MountainSpecHelper.quote(state.base + "/account"))
+    expect(r.output).to eq("account-updated")
+  end
+
+  it "honors resource action filters" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o /dev/null -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/account/new"))
+    expect(r.output).to eq("404")
+  end
+
+  it "uses MVC models" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/model"))
+    expect(r.output).to eq("widgets=2")
+  end
+
+  it "exposes model query helpers" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/model-lib"))
+    expect(r.output).to eq("a=a|b=b|last=b|n=2|s=b")
+  end
+
+  it "reads params, query and cookies" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -H 'Cookie: a=hello' " + MountainSpecHelper.quote(state.base + "/users/42?q=hello+world"))
+    expect(r.output).to eq("user 42 q=hello world cookie=hello")
+  end
+
+  it "parses form params" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'name=Alice+B' " + MountainSpecHelper.quote(state.base + "/form"))
+    expect(r.output).to eq("name=Alice B")
+  end
+
+  it "supports _method overrides" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d '_method=delete' " + MountainSpecHelper.quote(state.base + "/method"))
+    expect(r.output).to eq("override DELETE POST")
+  end
+
+  it "exposes string, HTML and JSON helpers" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/helpers"))
+    expect(r.output).to eq("slug=privet-mir|esc=&lt;b&gt;x&lt;/b&gt;|json=b")
+  end
+
+  it "verifies signed sessions" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/session"))
+    expect(r.output).to eq("uid=7|bad=0")
+  end
+
+  it "halts in before_routing" do
+    body = state.tmp + "/halt.body"
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/?halt=1"))
+    expect(r.output).to eq("403")
+    expect(MountainSpecHelper.read(body)).to eq("stopped")
+  end
+
+  it "replaces, appends and removes headers and cookies" do
+    hdr = state.tmp + "/hdr"
+    body = state.tmp + "/body"
+    cmd = "curl -s --max-time 3 -H 'X-In: hi' -D " + MountainSpecHelper.quote(hdr) + " -o " + MountainSpecHelper.quote(body) + " " + MountainSpecHelper.quote(state.base + "/headers")
+    MountainSpecHelper.run(cmd)
+    expect(MountainSpecHelper.read(body)).to eq("in=hi|has=true")
+    h = MountainSpecHelper.read(hdr).downcase
+    expect(h).to contain("x-replaced: two")
+    expect(MountainSpecHelper.count_occurrences(h, "x-replaced:")).to eq(1)
+    expect(MountainSpecHelper.count_occurrences(h, "x-multi: ")).to eq(2)
+    expect(h).to contain("set-cookie: sid=abc")
+  end
+
+  it "serves static files" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o /dev/null -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/css/probe.css"))
+    expect(r.output).to eq("200")
+  end
+
+  it "caches GET pages and negotiates gzip responses" do
+    plain = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
+    expect(plain.output).to eq("home")
+    hdr = state.tmp + "/gzip.hdr"
+    raw = state.tmp + "/gzip.body"
+    gz = MountainSpecHelper.run("curl -s --max-time 3 -H 'Accept-Encoding: gzip' -D " + MountainSpecHelper.quote(hdr) + " -o " + MountainSpecHelper.quote(raw) + " " + MountainSpecHelper.quote(state.base + "/gzip-probe"))
+    expect(gz.status).to eq(0)
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("content-encoding: gzip")
+    decoded = MountainSpecHelper.run("curl -s --max-time 3 --compressed " + MountainSpecHelper.quote(state.base + "/gzip-probe"))
+    expect(decoded.output).to contain("cache-me-")
+    expect(MountainSpecHelper.read(raw).byte_at(0)).to eq(31)
+    expect(MountainSpecHelper.read(raw).byte_at(1)).to eq(139)
+  end
+end

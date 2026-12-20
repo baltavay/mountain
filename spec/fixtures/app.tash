@@ -1,0 +1,192 @@
+# tashfmt: disable Style/OneModulePerFile
+require "../../src/mountain"
+root = Std::Env.get("MOUNTAIN_SPEC_TMP")
+
+module AddHeader
+  include Mountain::Middleware
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    ctx.header("X-MW", "outer")
+    nxt.call
+    ctx.header("X-After", "done")
+  end
+end
+
+module ProbeView
+  include Mountain::View
+  def render(name : String) : String
+    "<p>" + h(name) + "</p>"
+  end
+end
+
+module ProbeController
+  include Mountain::Controller
+  ctx : Mountain::Context
+  def initialize(@ctx : Mountain::Context)
+  end
+  def show
+    name = @ctx.query_param("name")
+    render_html(ProbeView.new.render(name))
+  end
+end
+
+module ProbeModel
+  include Mountain::Model
+  db : Int
+  table : String
+  def initialize(@db : Int)
+    @table = "widgets"
+  end
+end
+
+module ResourceView
+  include Mountain::Renderable
+  def render : String
+    "resource-view"
+  end
+end
+
+module WidgetsResourceController
+  include Mountain::Controller
+  include Mountain::ResourceActions
+  ctx : Mountain::Context
+  def initialize(@ctx : Mountain::Context)
+  end
+  def index
+    render_text("items")
+  end
+  def show
+    render_text("item " + Mountain::Strings.int_to_str(id))
+  end
+  def new
+    render_text("new")
+  end
+  def create
+    redirect_to("/items", notice: "created")
+  end
+  def edit
+    head(204)
+  end
+  def update
+    render_text("updated " + Mountain::Strings.int_to_str(id))
+  end
+  def destroy
+    head(204)
+  end
+end
+
+module AccountController
+  include Mountain::Controller
+  include Mountain::ResourceActions
+  ctx : Mountain::Context
+  def initialize(@ctx : Mountain::Context)
+  end
+  def show
+    render_text("account")
+  end
+  def update
+    render_text("account-updated")
+  end
+end
+
+app = Mountain::Application.new
+app.use(AddHeader.new)
+app.static(root + "/public")
+app.use(Mountain::PageCache.new("mtspec|"))
+
+app.get("/") do |ctx|
+  ctx.html("home")
+end
+
+app.get("/mvc") do |ctx|
+  ProbeController.new(ctx).show
+end
+
+app.get("/view") do |ctx|
+  ctx.html(ResourceView.new.render)
+end
+
+items_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+  WidgetsResourceController.new(ctx)
+end
+app.resources("/items", items_factory)
+account_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+  AccountController.new(ctx)
+end
+app.resource("/account", account_factory, "show,update")
+
+app.get("/model") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    model = ProbeModel.new(res.value)
+    ctx.text("widgets=" + model.scalar("select count(*) from widgets"))
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/model-lib") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    m = ProbeModel.new(res.value)
+    r1 = m.find(1)
+    r2 = m.find_by("name", "b")
+    r3 = m.where("id > 0", "id desc", 1)
+    names = m.pluck("name")
+    ctx.text("a=" + Mountain::DB.get(r1, 0, 1) + "|b=" + Mountain::DB.get(r2, 0, 1) + "|last=" + Mountain::DB.get(r3, 0, 1) + "|n=" + Mountain::Strings.int_to_str(names.length) + "|s=" + names[1])
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/users/:id") do |ctx|
+  ctx.text("user " + ctx.path_param("id") + " q=" + ctx.query_param("q") + " cookie=" + ctx.cookie("a"))
+end
+
+app.patch("/users/:id") do |ctx|
+  ctx.text("patched " + ctx.path_param("id"))
+end
+
+app.post("/form") do |ctx|
+  ctx.text("name=" + ctx.form_param("name"))
+end
+
+app.delete("/method") do |ctx|
+  ctx.text("override " + ctx.effective_method + " " + ctx.method)
+end
+
+app.get("/helpers") do |ctx|
+  slug = Mountain::Strings.slugify("Привет мир")
+  escaped = Mountain::HTML.esc("<b>x</b>")
+  opt = Mountain::JSON.parse("{\"a\":\"b\"}")
+  val = Mountain::JSON.str(opt, "a")
+  ctx.text("slug=" + slug + "|esc=" + escaped + "|json=" + val)
+end
+
+app.get("/session") do |ctx|
+  fp = Mountain::Session.fingerprint("secret-hash")
+  tok = Mountain::Session.issue(7, fp, 1000, "key")
+  uid = Mountain::Session.verify(tok, fp, 1010, "key", 100)
+  bad = Mountain::Session.verify(tok, fp, 1010, "other", 100)
+  ctx.text("uid=#{uid}|bad=#{bad}")
+end
+
+app.before_routing do |ctx|
+  if ctx.query_param("halt") == "1"
+    ctx.halt(403, "stopped")
+  end
+end
+
+app.get("/headers") do |ctx|
+  ctx.set_header("X-Replaced", "one")
+  ctx.set_header("x-replaced", "two")
+  ctx.add_header("X-Multi", "a")
+  ctx.add_header("X-Multi", "b")
+  ctx.set_cookie("sid", "abc")
+  ctx.text("in=" + ctx.request_header("X-In") + "|has=" + "#{ctx.has_header?("X-Replaced")}")
+end
+
+app.get("/gzip-probe") do |ctx|
+  ctx.html("cache-me-0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz")
+end
+
+app.run(18045)

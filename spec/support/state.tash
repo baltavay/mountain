@@ -1,0 +1,10 @@
+# Shared state between Mountain spec hooks and examples.
+module MountainSpecState
+  tmp : String
+  base : String
+
+  def initialize
+    @tmp = ""
+    @base = ""
+  end
+end
