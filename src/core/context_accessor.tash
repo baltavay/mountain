@@ -1,0 +1,6 @@
+# Shared request-context accessor for controller and view mixins.
+module Mountain::ContextAccessor
+  def context : Mountain::Context
+    @ctx
+  end
+end

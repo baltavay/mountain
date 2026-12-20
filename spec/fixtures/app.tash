@@ -113,12 +113,29 @@ module RenderDslController
     RenderDslView.new(query_param("name"))
   end
 
-  def custom : Mountain::Renderable
+  def custom : String
     render text: 'Saved', status: :see_other
   end
 
-  def custom_html : Mountain::Renderable
+  def custom_html : String
     render html: "<strong>custom-html</strong>", status: :accepted
+  end
+end
+
+module IncludedProfileView
+  include Mountain::View
+
+  def show : String
+    "<em>" + h(query_param("name")) + "</em>"
+  end
+end
+
+module IncludedProfileController
+  include Mountain::Controller
+  include IncludedProfileView
+
+  def custom : String
+    render text: 'Saved', status: :see_other
   end
 end
 
@@ -227,12 +244,20 @@ app.get_view("/dsl/view") do |ctx|
   RenderDslController.new(ctx).show
 end
 
-app.get_view("/dsl/render") do |ctx|
+app.get_html("/dsl/render") do |ctx|
   RenderDslController.new(ctx).custom
 end
 
-app.get_view("/dsl/html") do |ctx|
+app.get_html("/dsl/html") do |ctx|
   RenderDslController.new(ctx).custom_html
+end
+
+app.get_html("/view/included") do |ctx|
+  IncludedProfileController.new(ctx).show
+end
+
+app.get_html("/view/custom") do |ctx|
+  IncludedProfileController.new(ctx).custom
 end
 
 app.run(18045)

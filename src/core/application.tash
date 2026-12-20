@@ -131,6 +131,47 @@ module Mountain::Application
     end
   end
 
+  # Wraps a String-returning handler so its HTML is written when the action
+  # did not already render a response (used by included view modules).
+  def render_html_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+    proc do |ctx|
+      body = handler.call(ctx)
+      if ctx.response.status == 200 && ctx.response.body == ""
+        ctx.html(body)
+      end
+    end
+  end
+
+  # Registers a GET route returning HTML from a view-returning action.
+  def get_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_html_handler(handler))
+  end
+
+  # Registers a POST route returning HTML from a view-returning action.
+  def post_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_html_handler(handler))
+  end
+
+  # Registers a PUT route returning HTML from a view-returning action.
+  def put_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_html_handler(handler))
+  end
+
+  # Registers a PATCH route returning HTML from a view-returning action.
+  def patch_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_html_handler(handler))
+  end
+
+  # Registers a DELETE route returning HTML from a view-returning action.
+  def delete_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_html_handler(handler))
+  end
+
+  # Registers an any-method route returning HTML from a view-returning action.
+  def any_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_html_handler(handler))
+  end
+
   # Registers a GET route that automatically renders a returned Renderable.
   def get_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
     @router.get(pattern, render_view_handler(handler))

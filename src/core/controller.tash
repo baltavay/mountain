@@ -1,52 +1,19 @@
-# Fieldless MVC controller helpers.
-# A controller module defines a `ctx : Mountain::Context` field and
-# `initialize(@ctx : Mountain::Context)`, includes this module, and exposes
-# action methods that inspect the request and render a response.
+# MVC controller helpers.
+# Including this mixin supplies the `ctx` field and `initialize(@ctx)` so a
+# controller only needs to expose action methods.
 module Mountain::Controller
+  include Mountain::ContextAccessor
 
-  # Default REST action used when a controller does not implement it.
-  def index : Void
-    action_not_found
-  end
+  # Request/response context for this controller instance.
+  ctx : Mountain::Context
 
-  # Default REST action used when a controller does not implement it.
-  def show : Void
-    action_not_found
-  end
-
-  # Default REST action used when a controller does not implement it.
-  def new : Void
-    action_not_found
-  end
-
-  # Default REST action used when a controller does not implement it.
-  def create : Void
-    action_not_found
-  end
-
-  # Default REST action used when a controller does not implement it.
-  def edit : Void
-    action_not_found
-  end
-
-  # Default REST action used when a controller does not implement it.
-  def update : Void
-    action_not_found
-  end
-
-  # Default REST action used when a controller does not implement it.
-  def destroy : Void
-    action_not_found
+  # Stores the request context.
+  def initialize(@ctx : Mountain::Context)
   end
 
   # Returns the request parameter bag.
   def params : Mountain::ActionParams
     Mountain::ActionParams.new(@ctx)
-  end
-
-  # Returns the Mountain request context.
-  def context : Mountain::Context
-    @ctx
   end
 
   # Returns the incoming HTTP request.
@@ -224,7 +191,7 @@ module Mountain::Controller
   def render(view : Mountain::Renderable = Mountain::EmptyView.new,
     text : String = "", html : String = "", plain : String = "",
     json : String = "", body : String = "", content_type : String = "",
-    status : Symbol = :ok, location : String = "") : Mountain::Renderable
+    status : Symbol = :ok, location : String = "") : String
     code = Mountain::Status.code(status)
     if location != ""
       @ctx.redirect(location, code)
@@ -243,11 +210,11 @@ module Mountain::Controller
     else
       render_body(view.render, "text/html; charset=utf-8", code)
     end
-    Mountain::EmptyView.new
+    ""
   end
 
   # Renders a renderable view object as HTML using a symbolic status.
-  def render_view(view : Mountain::Renderable, status : Symbol = :ok) : Mountain::Renderable
+  def render_view(view : Mountain::Renderable, status : Symbol = :ok) : String
     render(view, status: status)
   end
 

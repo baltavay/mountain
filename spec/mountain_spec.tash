@@ -182,6 +182,16 @@ describe "mountain" do
     expect(r.output).to eq("<p>Ann</p>")
   end
 
+
+  it "inherits ctx and initialize from Mountain::Controller and included views" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/view/included?name=Kim"))
+    expect(r.output).to eq("<em>Kim</em>")
+    body = state.tmp + "/view_custom.body"
+    r2 = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/view/custom"))
+    expect(r2.output).to eq("303")
+    expect(MountainSpecHelper.read(body)).to eq("Saved")
+  end
+
   it "supports Rails-style render kwargs with symbol statuses" do
     r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(state.tmp + "/dsl.body") + " -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/dsl/render"))
     expect(r.output).to eq("303")

@@ -6,11 +6,7 @@ require "std/html"
 # module and define a `ctx : Mountain::Context` field, or use the static
 # helpers directly while receiving application data explicitly.
 module Mountain::View
-
-  # Returns the view's request context field.
-  def context : Mountain::Context
-    @ctx
-  end
+  include Mountain::ContextAccessor
 
   # Escapes HTML text.
   def h(s : String) : String
@@ -44,10 +40,5 @@ module Mountain::View
   # Appends an escaped HTML attribute to a buffer handle.
   def buf_attr(b : Int, name : String, value : String)
     Std::Buf.append_attr(b, name, value)
-  end
-
-  # Returns the rendered HTML body.
-  def render_html(body : String) : String
-    body
   end
 end

@@ -1,5 +1,6 @@
 # Rails-style RESTful controller action contract used by resource routing.
 module Mountain::ResourceActions
+  include Mountain::ResourceDefaults
 
   abstract def index : Void
 

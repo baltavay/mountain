@@ -49,15 +49,21 @@ App::Main.new.start
   composable middleware.
 - `Mountain::Context` — per-request params, cookies, headers, attributes,
   response helpers and halt state.
-- `Mountain::Controller`, `Mountain::View`, `Mountain::Model` — fieldless MVC
-  helper mixins for resource modules. Controllers support a Rails-style render DSL:
+- `Mountain::Controller`, `Mountain::View`, `Mountain::Model` — MVC helper mixins.
+  `Mountain::Controller` supplies the `ctx : Mountain::Context` field and
+  `initialize(@ctx)` automatically, so controllers do not repeat constructors.
+  Controllers support a Rails-style render DSL:
   `render text: "Saved", status: :see_other`, `render html:`, `render json:`,
   `render plain:`, `render body: ... content_type: ...`, and symbolic statuses via
   `Mountain::Status` / `Mountain::Status.code(:see_other)`.
-- View-returning actions can omit `render`: declare `def show : Mountain::Renderable`
-  returning a view object, and register the route with `app.get_view` (also
-  `post_view`, `put_view`, `patch_view`, `delete_view`, `any_view`). The returned
-  view is rendered automatically unless the action already wrote a response.
+- View modules can be included directly into a controller; their action methods
+  return HTML strings. Register the route with `app.get_html` (also `post_html`,
+  `put_html`, `patch_html`, `delete_html`, `any_html`) and Mountain renders the
+  returned string automatically. Or return a `Mountain::Renderable` from an action
+  and use `get_view`/`post_view`/etc. Custom actions use `render`, which returns an
+  empty `String` after writing the response.
+- `Mountain::ResourceActions` includes `Mountain::ResourceDefaults`, which provides
+  the default 404 REST actions for controllers that do not implement every action.
 - `Mountain::DB`, `Mountain::JSON`, `Mountain::HTML`, `Mountain::Strings`,
   `Mountain::Time`, `Mountain::Uploads` — application helpers.
 - `Mountain::Session` — signed session tokens and cookie header helpers.
