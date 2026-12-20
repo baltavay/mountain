@@ -1,0 +1,20 @@
+# Built-in JavaScript response format.
+module Mountain::Formats::JS
+  include Mountain::Format
+
+  def symbol : Symbol
+    :js
+  end
+
+  def name : String
+    "js"
+  end
+
+  def content_type : String
+    "text/javascript; charset=utf-8"
+  end
+
+  def extension : String
+    "js"
+  end
+end

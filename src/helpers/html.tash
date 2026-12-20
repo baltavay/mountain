@@ -1,5 +1,13 @@
 # HTML escaping and buffer-building helpers.
+require "std/buf"
+
 module Mountain::HTML
+  # Renders markup through a fresh `Mountain::HTML::Builder`.
+  def self.render : String
+    builder = Mountain::HTML::Builder.new
+    yield builder
+    builder.finish
+  end
   # Escapes text for HTML output.
   def self.esc(s : String) : String
     Std::Html.escape(s)

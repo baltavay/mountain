@@ -7,6 +7,9 @@ module Mountain::Application
   # Root router owning the route table.
   router : Mountain::Router
 
+  # Per-application response format registry.
+  formats : Mountain::FormatRegistry
+
   # Global middleware applied to every matched route.
   middlewares : Array(Mountain::Middleware)
 
@@ -25,6 +28,7 @@ module Mountain::Application
   # Creates an application with default 404 and 500 handlers.
   def initialize
     @router = Mountain::Router.new("")
+    @formats = Mountain::Formats.default_registry()
     @middlewares = []
     @before_routing_hooks = []
     @static_root = ""
@@ -38,6 +42,11 @@ module Mountain::Application
       ctx.text("Internal Server Error")
     end
     @error_handler = eh
+  end
+
+  # Registers a response format (used by format chips).
+  def register_format(format : Mountain::Format)
+    @formats.register(format)
   end
 
   # Adds global middleware.
@@ -125,8 +134,9 @@ module Mountain::Application
   def render_view_handler(handler : Proc(Mountain::Context, Mountain::Renderable)) : Proc(Mountain::Context, Void)
     proc do |ctx|
       view = handler.call(ctx)
-      if ctx.response.status == 200 && ctx.response.body == ""
-        ctx.html(view.render)
+      body = view.render
+      if body != "" && ctx.response.body == ""
+        ctx.html(body)
       end
     end
   end
@@ -136,8 +146,19 @@ module Mountain::Application
   def render_html_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
     proc do |ctx|
       body = handler.call(ctx)
-      if ctx.response.status == 200 && ctx.response.body == ""
+      if body != "" && ctx.response.body == ""
         ctx.html(body)
+      end
+    end
+  end
+
+  # Wraps a String-returning handler so the body uses the negotiated request
+  # format's content type when the action did not already render a response.
+  def render_format_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+    proc do |ctx|
+      body = handler.call(ctx)
+      if body != "" && ctx.response.body == ""
+        ctx.write_format_body(ctx.format, body)
       end
     end
   end
@@ -170,6 +191,36 @@ module Mountain::Application
   # Registers an any-method route returning HTML from a view-returning action.
   def any_html(pattern : String, handler : Proc(Mountain::Context, String))
     @router.any(pattern, render_html_handler(handler))
+  end
+
+  # Registers a GET route returning a body rendered for the request format.
+  def get_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_format_handler(handler))
+  end
+
+  # Registers a POST route returning a body rendered for the request format.
+  def post_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_format_handler(handler))
+  end
+
+  # Registers a PUT route returning a body rendered for the request format.
+  def put_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_format_handler(handler))
+  end
+
+  # Registers a PATCH route returning a body rendered for the request format.
+  def patch_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_format_handler(handler))
+  end
+
+  # Registers a DELETE route returning a body rendered for the request format.
+  def delete_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_format_handler(handler))
+  end
+
+  # Registers an any-method route returning a body for the request format.
+  def any_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_format_handler(handler))
   end
 
   # Registers a GET route that automatically renders a returned Renderable.
@@ -218,13 +269,62 @@ module Mountain::Application
   def handle(http : Std::Http::Context)
     return if Std::Http.serve_static(http, @static_root, http.request.path) if @static_root != ""
 
-    ctx = Mountain::Context.new(http)
+    ctx = Mountain::Context.new(http, @formats)
     begin
       Mountain::MethodOverride.apply(ctx)
       dispatch(ctx)
     rescue => e
       @error_handler.call(ctx, e)
     end
+  end
+
+  # Resolves the route, comparing the format-stripped path with the literal
+  # path when the request carried a recognized format extension. A literal
+  # route such as `/robots.txt` wins over a lower-specificity wildcard on the
+  # stripped path; a specific route on `/items` wins over a wildcard on
+  # `/items.json`.
+  def resolve_route(ctx : Mountain::Context) : Int
+    idx = @router.resolve(ctx)
+    if !ctx.format_from_path
+      return idx
+    end
+    stripped_idx = idx
+    stripped_score = ctx.matched_score
+    stripped_path_matched = ctx.path_matched
+    stripped_path_score = ctx.path_score
+    stripped_allowed = ctx.allowed_methods
+    stripped_pattern = ctx.matched_pattern
+    stripped_params : Hash(String, String) = ctx.path_params
+    stripped_route_path = ctx.route_path
+    ctx.route_path = ctx.path
+    full_idx = @router.resolve(ctx)
+    full_score = ctx.matched_score
+    full_path_matched = ctx.path_matched
+    full_path_score = ctx.path_score
+    full_allowed = ctx.allowed_methods
+    full_pattern = ctx.matched_pattern
+    full_params : Hash(String, String) = ctx.path_params
+    choose_full = false
+    if full_idx >= 0
+      if stripped_idx < 0 || full_score > stripped_score
+        choose_full = true
+      end
+    elsif full_path_matched
+      if !stripped_path_matched || full_path_score > stripped_path_score
+        choose_full = true
+      end
+    end
+    if choose_full
+      return full_idx
+    end
+    ctx.path_params = stripped_params
+    ctx.matched_pattern = stripped_pattern
+    ctx.allowed_methods = stripped_allowed
+    ctx.path_matched = stripped_path_matched
+    ctx.matched_score = stripped_score
+    ctx.path_score = stripped_path_score
+    ctx.route_path = stripped_route_path
+    stripped_idx
   end
 
   # Runs pre-routing hooks, resolves the route, and invokes the middleware
@@ -239,7 +339,7 @@ module Mountain::Application
     end
     return if ctx.halted
 
-    idx = @router.resolve(ctx)
+    idx = resolve_route(ctx)
     if idx < 0
       if ctx.path_matched
         ctx.response.status = 405

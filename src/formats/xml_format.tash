@@ -1,0 +1,20 @@
+# Built-in XML response format.
+module Mountain::Formats::XML
+  include Mountain::Format
+
+  def symbol : Symbol
+    :xml
+  end
+
+  def name : String
+    "xml"
+  end
+
+  def content_type : String
+    "application/xml; charset=utf-8"
+  end
+
+  def extension : String
+    "xml"
+  end
+end

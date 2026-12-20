@@ -139,7 +139,95 @@ module IncludedProfileController
   end
 end
 
+module DslProfileView
+  include Mountain::View
+
+  def show : String
+    name = query_param("name")
+    html do |h|
+      h.doctype
+      h.html lang: "en" do
+        h.head do
+          h.meta charset: "utf-8"
+          h.title "Profile"
+        end
+        h.body do
+          h.main do
+            h.h1 "Hello, " + name
+            h.p "Escaped <text>"
+            h.div class: "card", id: "profile" do
+              h.img src: "/pic.png", alt: name
+              h.a "Details", href: "/profile/" + name
+              h.br
+              h.raw "<!-- raw -->"
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+module DslProfileController
+  include Mountain::Controller
+  include DslProfileView
+end
+
+module PdfFormat
+  include Mountain::Format
+
+  def symbol : Symbol
+    :pdf
+  end
+
+  def name : String
+    "pdf"
+  end
+
+  def content_type : String
+    "application/pdf"
+  end
+
+  def extension : String
+    "pdf"
+  end
+end
+
+module FormatsController
+  include Mountain::Controller
+
+  def show : String
+    name = query_param("name")
+    respond_to do |fmt|
+      fmt.on(:html) do
+        Mountain::HTML.render do |h|
+          h.p "html:" + name
+        end
+      end
+      fmt.on(:json) do
+        obj = Std::Json.object_new
+        Std::Json.object_set(obj, "name", Std::Json.from_string(name))
+        Std::Json.stringify(obj)
+      end
+      fmt.on(:text) do
+        "plain:" + name
+      end
+      fmt.on(:csv) do
+        "name\n" + name
+      end
+      fmt.on(:pdf) do
+        "%PDF-" + name
+      end
+    end
+  end
+
+  def download : String
+    render_format(format, "download:" + query_param("name"), :created)
+  end
+end
+
 app = Mountain::Application.new
+app.register_format(PdfFormat.new)
 app.use(AddHeader.new)
 app.static(root + "/public")
 app.use(Mountain::PageCache.new("mtspec|"))
@@ -250,6 +338,26 @@ end
 
 app.get_html("/dsl/html") do |ctx|
   RenderDslController.new(ctx).custom_html
+end
+
+app.get_html("/dsl/profile") do |ctx|
+  DslProfileController.new(ctx).show
+end
+
+app.get_format("/formats") do |ctx|
+  FormatsController.new(ctx).show
+end
+
+app.get_format("/formats/download") do |ctx|
+  FormatsController.new(ctx).download
+end
+
+app.get("/fallback/thing.txt") do |ctx|
+  ctx.text("literal:" + ctx.format.symbol.to_s)
+end
+
+app.get("/fallback/*rest") do |ctx|
+  ctx.text("wild:" + ctx.path)
 end
 
 app.get_html("/view/included") do |ctx|

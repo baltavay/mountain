@@ -1,0 +1,20 @@
+# Built-in HTML response format.
+module Mountain::Formats::HTML
+  include Mountain::Format
+
+  def symbol : Symbol
+    :html
+  end
+
+  def name : String
+    "html"
+  end
+
+  def content_type : String
+    "text/html; charset=utf-8"
+  end
+
+  def extension : String
+    "html"
+  end
+end

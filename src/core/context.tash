@@ -8,6 +8,21 @@ module Mountain::Context
   # Underlying HTTP request/response pair.
   http : Std::Http::Context
 
+  # Per-application response format registry.
+  formats : Mountain::FormatRegistry
+
+  # Negotiated request format.
+  format : Mountain::Format
+
+  # False when an explicit format/Accept could not be matched to a format.
+  format_known : Bool
+
+  # True when the format was selected from a path extension.
+  format_from_path : Bool
+
+  # Decoded path used for route resolution (path extension stripped).
+  route_path : String
+
   # Incoming HTTP request.
   request : Std::Http::Request
 
@@ -71,8 +86,15 @@ module Mountain::Context
   # Pattern of the matched route.
   matched_pattern : String
 
+  # Specificity score of the method-matched route (-1 when none).
+  matched_score : Int
+
+  # Highest specificity among paths matching regardless of method (-1 when none).
+  path_score : Int
+
   # Builds a context from the underlying HTTP request/response pair.
-  def initialize(@http : Std::Http::Context)
+  def initialize(@http : Std::Http::Context,
+    formats : Mountain::FormatRegistry = Mountain::Formats.default_registry())
     @request = @http.request
     @response = @http.response
     @method = Mountain::Params.normalize_method(@request.method)
@@ -100,11 +122,83 @@ module Mountain::Context
       end
     end
     @cookies = Mountain::Params.parse_cookies(@request.cookies) if @request.cookies.length > 0
+    @formats = formats
+    @format = @formats.default
+    @format_known = true
+    @format_from_path = false
+    @route_path = @path
+    self.detect_format
     @attributes = Mountain::Params.empty_hash
     @halted = false
     @path_matched = false
     @allowed_methods = ""
     @matched_pattern = ""
+    @matched_score = -1
+    @path_score = -1
+  end
+
+  # Detects the request format from path extension, `?format=`, then Accept.
+  def detect_format
+    ext = Mountain::Formats.path_extension(@path)
+    if ext != ""
+      ext_opt = @formats.find_extension(ext)
+      if ext_opt.some?
+        @format = ext_opt.value
+        @format_from_path = true
+        @route_path = @path.substring(0, @path.length - ext.length - 1)
+        return
+      end
+    end
+    if @query_params.has?("format")
+      raw = @query_params["format"].strip
+      if raw != ""
+        name_opt = @formats.find_name(raw)
+        if name_opt.some?
+          @format = name_opt.value
+        else
+          @format_known = false
+        end
+        return
+      end
+    end
+    accept = @request.header("accept")
+    if accept != ""
+      entries = Mountain::Formats.accept_types(accept)
+      wildcard = false
+      i = 0
+      while i < entries.length
+        mt = entries[i]
+        if mt == "*/*"
+          wildcard = true
+        elsif mt.ends_with("/*")
+          prefix = mt.substring(0, mt.length - 1)
+          prefix_opt = @formats.find_media_prefix(prefix)
+          if prefix_opt.some?
+            @format = prefix_opt.value
+            return
+          end
+          wildcard = true
+        else
+          media_opt = @formats.find_media(mt)
+          if media_opt.some?
+            @format = media_opt.value
+            return
+          end
+        end
+        i = i + 1
+      end
+      unless wildcard
+        @format_known = false
+      end
+    end
+  end
+
+  # Writes a format-rendered body unless the action already wrote a response.
+  def write_format_body(fmt : Mountain::Format, body : String)
+    if body != "" && @response.body == ""
+      @response.content_type = fmt.content_type
+      @response.body = body
+    end
   end
 
   # Overrides the effective method (used for `_method` form overrides).

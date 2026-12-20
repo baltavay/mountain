@@ -1,0 +1,14 @@
+# Format contract implemented by built-in and chip-provided response formats.
+module Mountain::Format
+  # Request/response format identifier (for example `:html`, `:json`, `:pdf`).
+  abstract def symbol : Symbol
+
+  # Canonical name used by `?format=` and Accept negotiation.
+  abstract def name : String
+
+  # MIME content type written when rendering this format.
+  abstract def content_type : String
+
+  # File extension used for recognizing `/path.<extension>`.
+  abstract def extension : String
+end

@@ -201,6 +201,51 @@ describe "mountain" do
     expect(MountainSpecHelper.read(state.tmp + "/dsl.html")).to eq("<strong>custom-html</strong>")
   end
 
+  it "renders Lucky-style HTML templates with Mountain::HTML::DSL" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/dsl/profile?name=Kim"))
+    expected = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Profile</title></head><body><main><h1>Hello, Kim</h1><p>Escaped &lt;text&gt;</p><div class=\"card\" id=\"profile\"><img src=\"/pic.png\" alt=\"Kim\"><a href=\"/profile/Kim\">Details</a><br><!-- raw --></div></main></body></html>"
+    expect(r.output).to eq(expected)
+  end
+
+  it "negotiates built-in and chip-registered formats" do
+    hdr = state.tmp + "/fmt.hdr"
+    body = state.tmp + "/fmt.body"
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -D " + MountainSpecHelper.quote(hdr) + " " + MountainSpecHelper.quote(state.base + "/formats?name=Kim"))
+    expect(MountainSpecHelper.read(body)).to eq("<p>html:Kim</p>")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("content-type: text/html")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -D " + MountainSpecHelper.quote(hdr) + " " + MountainSpecHelper.quote(state.base + "/formats.json?name=Kim"))
+    expect(MountainSpecHelper.read(body)).to eq("{\"name\":\"Kim\"}")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("content-type: application/json")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -D " + MountainSpecHelper.quote(hdr) + " " + MountainSpecHelper.quote(state.base + "/formats.txt?name=Kim"))
+    expect(MountainSpecHelper.read(body)).to eq("plain:Kim")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("content-type: text/plain")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -D " + MountainSpecHelper.quote(hdr) + " " + MountainSpecHelper.quote(state.base + "/formats?format=csv&name=Kim"))
+    expect(MountainSpecHelper.read(body)).to eq("name\nKim")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("content-type: text/csv")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -D " + MountainSpecHelper.quote(hdr) + " " + MountainSpecHelper.quote(state.base + "/formats.pdf?name=Kim"))
+    expect(MountainSpecHelper.read(body)).to eq("%PDF-Kim")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("content-type: application/pdf")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -H 'Accept: application/json' " + MountainSpecHelper.quote(state.base + "/formats?name=Kim"))
+    expect(r.output).to eq("{\"name\":\"Kim\"}")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -H 'Accept: application/pdf' " + MountainSpecHelper.quote(state.base + "/formats?name=Kim"))
+    expect(r.output).to eq("%PDF-Kim")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -D " + MountainSpecHelper.quote(hdr) + " -w '%{http_code}' " + MountainSpecHelper.quote(state.base + "/formats/download.pdf?name=Kim"))
+    expect(r.output).to eq("201")
+    expect(MountainSpecHelper.read(body)).to eq("download:Kim")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("content-type: application/pdf")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -w '%{http_code}' -H 'Accept: image/png' " + MountainSpecHelper.quote(state.base + "/formats?name=Kim"))
+    expect(r.output).to eq("406")
+    expect(MountainSpecHelper.read(body)).to eq("Not Acceptable")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/fallback/thing.txt"))
+    expect(r.output).to eq("literal:text")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -H 'Accept: text/html' " + MountainSpecHelper.quote(state.base + "/formats"))
+    expect(r.output).to eq("<p>html:</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -H 'Accept: application/json' " + MountainSpecHelper.quote(state.base + "/formats"))
+    expect(r.output).to eq("{\"name\":\"\"}")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o " + MountainSpecHelper.quote(body) + " -w '%{http_code}' -H 'Accept: image/png' " + MountainSpecHelper.quote(state.base + "/formats"))
+    expect(r.output).to eq("406")
+  end
+
   it "caches GET pages and negotiates gzip responses" do
     plain = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
     expect(plain.output).to eq("home")

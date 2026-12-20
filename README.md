@@ -56,12 +56,123 @@ App::Main.new.start
   `render text: "Saved", status: :see_other`, `render html:`, `render json:`,
   `render plain:`, `render body: ... content_type: ...`, and symbolic statuses via
   `Mountain::Status` / `Mountain::Status.code(:see_other)`.
-- View modules can be included directly into a controller; their action methods
-  return HTML strings. Register the route with `app.get_html` (also `post_html`,
-  `put_html`, `patch_html`, `delete_html`, `any_html`) and Mountain renders the
-  returned string automatically. Or return a `Mountain::Renderable` from an action
-  and use `get_view`/`post_view`/etc. Custom actions use `render`, which returns an
-  empty `String` after writing the response.
+ - View modules can be included directly into a controller; their action methods
+   return HTML strings. Register the route with `app.get_html` (also `post_html`,
+   `put_html`, `patch_html`, `delete_html`, `any_html`) and Mountain renders the
+   returned string automatically. Or return a `Mountain::Renderable` from an action
+   and use `get_view`/`post_view`/etc. Custom actions use `render`, which returns an
+   empty `String` after writing the response.
+- `Mountain::HTML::DSL` (included in `Mountain::View`) provides a Lucky-style
+  builder template DSL. `html do |h| ... end` yields a `Mountain::HTML::Builder`
+  with block elements (`h.div class: "card" do ... end`), text elements
+  (`h.h1 "Hello"`), void elements (`h.img src: ..., alt: ...`), and helpers
+  (`h.text`, `h.raw`, `h.doctype`, `h.tag`, `h.text_tag`, `h.void_tag`). The
+  standalone form `Mountain::HTML.render do |h| ... end` returns the markup string.
+  ```tash
+  module ProfileView
+    include Mountain::View
+
+    def show : String
+      html do |h|
+        h.doctype
+        h.html lang: "en" do
+          h.head do
+            h.meta charset: "utf-8"
+            h.title "Profile"
+          end
+          h.body do
+            h.main do
+              h.h1 "Hello, " + query_param("name")
+              h.div class: "card" do
+                h.p "Welcome"
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  ```
+- `Mountain::Formats` / `Mountain::FormatRegistry` / `Mountain::Format` — response
+  format negotiation and rendering. Built-in formats are `:html`, `:json`,
+  `:text`, `:xml`, `:csv`, and `:js`. Request format precedence is path extension
+  (`/items.json`), `?format=json`, then `Accept`; default is HTML.
+- `Mountain::Responder` + `Controller#respond_to` provide Rails-style format
+  branches:
+  ```tash
+  def show : String
+    respond_to do |fmt|
+      fmt.on(:html) do
+        html do |h|
+          h.h1 "Item"
+        end
+      end
+      fmt.on(:json) do
+        Std::Json.stringify(Std::Json.from_string("ok"))
+      end
+      fmt.any do
+        "fallback"
+      end
+    end
+  end
+  ```
+  `fmt.on(:symbol)` writes the block's returned String using that format's content
+  type unless the block already wrote a response; unmatched requests get 406.
+  Register routes with `app.get_format` (also `post_format`, `put_format`,
+  `patch_format`, `delete_format`, `any_format`) so returned Strings use the
+  negotiated format's content type. Preview `format` / `format_symbol` return the
+  negotiated format on controllers, and `render_format(format, body, :created)`
+  renders with an explicit format and symbolic status.
+- Custom formats are chips. A chip implements `Mountain::Format` and registers
+  itself on the app:
+  ```tash
+  # chips/my_pdf/src/my_pdf.tash
+  require "mountain"
+
+  module MyPdfFormat
+    include Mountain::Format
+
+    def symbol : Symbol
+      :pdf
+    end
+
+    def name : String
+      "pdf"
+    end
+
+    def content_type : String
+      "application/pdf"
+    end
+
+    def extension : String
+      "pdf"
+    end
+  end
+
+  module MyPdfChip
+    def self.install(app : Mountain::Application)
+      app.register_format(MyPdfFormat.new)
+    end
+
+    def self.render_report(title : String) : String
+      # Produce PDF bytes (or use a native/binary chip helper).
+      return "%PDF-1.4"
+    end
+  end
+  ```
+  Application wiring:
+  ```tash
+  require "mountain"
+  require "my_pdf"
+
+  app = Mountain::Application.new
+  MyPdfChip.install(app)
+  ```
+  Then a controller can handle `fmt.on(:pdf) do MyPdfChip.render_report("Q1") end`;
+  `/reports.pdf`, `?format=pdf`, and `Accept: application/pdf` all select it.
+  Excel/xlsx formats follow the same pattern with
+  `content_type "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"`
+  and extension `"xlsx"`.
 - `Mountain::ResourceActions` includes `Mountain::ResourceDefaults`, which provides
   the default 404 REST actions for controllers that do not implement every action.
 - `Mountain::DB`, `Mountain::JSON`, `Mountain::HTML`, `Mountain::Strings`,

@@ -1,0 +1,20 @@
+# Built-in JSON response format.
+module Mountain::Formats::JSON
+  include Mountain::Format
+
+  def symbol : Symbol
+    :json
+  end
+
+  def name : String
+    "json"
+  end
+
+  def content_type : String
+    "application/json; charset=utf-8"
+  end
+
+  def extension : String
+    "json"
+  end
+end

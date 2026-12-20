@@ -1,0 +1,20 @@
+# Built-in CSV response format.
+module Mountain::Formats::CSV
+  include Mountain::Format
+
+  def symbol : Symbol
+    :csv
+  end
+
+  def name : String
+    "csv"
+  end
+
+  def content_type : String
+    "text/csv; charset=utf-8"
+  end
+
+  def extension : String
+    "csv"
+  end
+end

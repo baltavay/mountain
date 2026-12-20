@@ -11,6 +11,29 @@ module Mountain::Controller
   def initialize(@ctx : Mountain::Context)
   end
 
+  # Returns the negotiated request format.
+  def format : Mountain::Format
+    @ctx.format
+  end
+
+  # Returns the negotiated request format symbol.
+  def format_symbol : Symbol
+    @ctx.format.symbol
+  end
+
+  # Rails-style format negotiation DSL:
+  #   respond_to do |fmt|
+  #     fmt.on(:html) do ... end
+  #     fmt.on(:json) do ... end
+  #     fmt.any do ... end
+  #   end
+  # Unmatched requests receive 406 Not Acceptable.
+  def respond_to : String
+    responder = Mountain::Responder.new(@ctx, @ctx.format)
+    yield responder
+    responder.finish
+  end
+
   # Returns the request parameter bag.
   def params : Mountain::ActionParams
     Mountain::ActionParams.new(@ctx)
@@ -176,8 +199,9 @@ module Mountain::Controller
   end
 
   # Redirects to `location` (303 by default).
-  def redirect(location : String, code : Int = 303)
+  def redirect(location : String, code : Int = 303) : String
     @ctx.redirect(location, code)
+    ""
   end
 
   # Rails-style render DSL.
@@ -219,55 +243,77 @@ module Mountain::Controller
   end
 
   # Renders a renderable view object as HTML with a numeric status.
-  def render_with_status(view : Mountain::Renderable, status : Int) : Void
+  def render_with_status(view : Mountain::Renderable, status : Int) : String
     @ctx.response.status = status
     @ctx.html(view.render)
+    ""
   end
 
   # Renders an HTML response with the given numeric status.
-  def render_html(body : String, status : Int = 200)
+  def render_html(body : String, status : Int = 200) : String
     @ctx.response.status = status
     @ctx.html(body)
+    ""
   end
 
   # Renders a plain-text response with the given numeric status.
-  def render_text(body : String, status : Int = 200)
+  def render_text(body : String, status : Int = 200) : String
     @ctx.response.status = status
     @ctx.text(body)
+    ""
   end
 
   # Renders a raw JSON string response with the given numeric status.
-  def render_json(body : String, status : Int = 200)
+  def render_json(body : String, status : Int = 200) : String
     @ctx.response.status = status
     @ctx.json_string(body)
+    ""
+  end
+
+  # Renders a JSON value handle with the given numeric status.
+  def render_json_value(value : Int, status : Int = 200) : String
+    @ctx.response.status = status
+    @ctx.json_value(value)
+    ""
   end
 
   # Renders a response body with an explicit content type and numeric status.
-  def render_body(body : String, content_type : String, status : Int = 200)
+  def render_body(body : String, content_type : String, status : Int = 200) : String
     @ctx.response.status = status
     @ctx.response.content_type = content_type
     @ctx.response.body = body
+    ""
+  end
+
+  # Renders a body using a registered format's content type and symbolic status.
+  def render_format(fmt : Mountain::Format, body : String,
+    status : Symbol = :ok) : String
+    @ctx.response.status = Mountain::Status.code(status)
+    @ctx.response.content_type = fmt.content_type
+    @ctx.response.body = body
+    ""
   end
 
   # Responds with a status and an empty body.
-  def head(status : Int = 200)
+  def head(status : Int = 200) : String
     @ctx.response.status = status
     @ctx.response.body = ""
+    ""
   end
 
   # Renders the default 404 response.
-  def render_not_found
+  def render_not_found : String
     render_text("Not Found", 404)
   end
 
   # Marks an unimplemented controller action as not found.
-  def action_not_found
+  def action_not_found : String
     render_not_found
   end
 
   # Redirects with optional notice/alert flash query parameters.
   def redirect_to(location : String, notice : String = "", alert : String = "",
-    status : Symbol = :see_other) : Void
+    status : Symbol = :see_other) : String
     code = Mountain::Status.code(status)
     if alert != ""
       Mountain::Response.redirect_with_status(@ctx.http, location, "err", alert, code)
@@ -276,19 +322,22 @@ module Mountain::Controller
     else
       Mountain::Response.redirect_with_status(@ctx.http, location, "", "", code)
     end
+    ""
   end
 
   # Halts further handling with a status and optional plain-text body.
-  def halt(status : Int, body : String = "")
+  def halt(status : Int, body : String = "") : String
     if body == ""
       @ctx.halt(status, "")
     else
       @ctx.halt(status, body)
     end
+    ""
   end
 
   # Stops further handling without changing the response.
-  def stop
+  def stop : String
     @ctx.stop
+    ""
   end
 end

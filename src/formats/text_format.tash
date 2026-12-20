@@ -1,0 +1,20 @@
+# Built-in plain-text response format.
+module Mountain::Formats::Text
+  include Mountain::Format
+
+  def symbol : Symbol
+    :text
+  end
+
+  def name : String
+    "text"
+  end
+
+  def content_type : String
+    "text/plain; charset=utf-8"
+  end
+
+  def extension : String
+    "txt"
+  end
+end

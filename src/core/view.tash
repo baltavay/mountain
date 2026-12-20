@@ -1,5 +1,6 @@
 require "std/buf"
 require "std/html"
+require "../helpers/html_dsl"
 
 # Fieldless MVC view helpers.
 # View modules render strings from request/model data. They may include this
@@ -7,6 +8,7 @@ require "std/html"
 # helpers directly while receiving application data explicitly.
 module Mountain::View
   include Mountain::ContextAccessor
+  include Mountain::HTML::DSL
 
   # Escapes HTML text.
   def h(s : String) : String

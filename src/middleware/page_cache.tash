@@ -24,12 +24,12 @@ module Mountain::PageCache
   end
 
   def call(ctx : Mountain::Context, nxt : Proc(Void))
-    if ctx.effective_method != "GET" || ctx.query != "" || !cacheable_path(ctx.path)
+    if ctx.effective_method != "GET" || ctx.query != "" || !ctx.format_known || !cacheable_path(ctx.path)
       nxt.call
       return
     end
     host = ctx.request.header("host")
-    base = @prefix + "pc|" + ctx.locale + "|" + host + "|" + ctx.path
+    base = @prefix + "pc|" + ctx.locale + "|" + host + "|" + ctx.format.symbol.to_s + "|" + ctx.path
     bkey = "b|" + base
     ckey = "c|" + base
     gkey = "g|" + base
