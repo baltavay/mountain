@@ -93,6 +93,80 @@ App::Main.new.start
     end
   end
   ```
+- `Mountain::HTML::Partial` + `Builder#partial` provide reusable partials:
+  ```tash
+  module BadgePartial
+    include Mountain::HTML::Partial
+
+    label : String
+
+    def initialize(@label : String)
+    end
+
+    def render_partial(builder : Mountain::HTML::Builder) : Void
+      builder.span @label, class: "badge"
+    end
+  end
+  ```
+  Inside any HTML builder block: `h.partial(BadgePartial.new("New"))`.
+  Partials write into the parent builder, so nested partials share one buffer.
+- `Mountain::Layout` + `Application#layout` wrap view fragments in a single
+  application shell instead of repeating the HTML5 document per view. Views
+  return `fragment do |h| ... end`; configure the layout before registering
+  view routes:
+  ```tash
+  module ApplicationLayout
+    include Mountain::View
+    include Mountain::Layout
+
+    def wrap(content : String, ctx : Mountain::Context) : String
+      title = ctx.attr("page_title")
+      title = "My App" if title == ""
+      html do |h|
+        h.doctype
+        h.html lang: "en" do
+          h.head do
+            h.meta charset: "utf-8"
+            h.title title
+          end
+          h.body do
+            h.header do
+              h.nav do
+                h.a "Home", href: "/"
+              end
+            end
+            h.main do
+              h.raw content
+            end
+          end
+        end
+      end
+    end
+  end
+
+  module ProfileView
+    include Mountain::View
+
+    def show : String
+      set_context_attr("page_title", "Profile")
+      fragment do |h|
+        h.h1 "Hello, " + query_param("name")
+        h.partial(BadgePartial.new("Profile"))
+      end
+    end
+  end
+
+  app.layout(ApplicationLayout.new)
+  app.get_html("/profile") do |ctx|
+    ProfileController.new(ctx).show
+  end
+  ```
+  `Mountain::Layouts::None` is the default passthrough layout. Use
+  `app.get_html_with_layout(pattern, layout, handler)` (also `post_html_with_layout`,
+  `put_html_with_layout`, `patch_html_with_layout`, `delete_html_with_layout`,
+  `any_html_with_layout`) to override the layout per route or disable it with
+  `Mountain::Layouts::None.new`. `get_format`/`post_format`/etc. routes apply the layout only to
+  HTML responses; JSON/text/custom formats are not wrapped.
 - `Mountain::Formats` / `Mountain::FormatRegistry` / `Mountain::Format` — response
   format negotiation and rendering. Built-in formats are `:html`, `:json`,
   `:text`, `:xml`, `:csv`, and `:js`. Request format precedence is path extension

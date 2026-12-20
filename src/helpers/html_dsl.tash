@@ -8,4 +8,12 @@ module Mountain::HTML::DSL
     yield builder
     builder.finish
   end
+
+  # Renders a view fragment (the content wrapped by an application layout)
+  # through a builder passed to the block.
+  def fragment : String
+    builder = Mountain::HTML::Builder.new
+    yield builder
+    builder.finish
+  end
 end

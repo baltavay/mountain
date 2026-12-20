@@ -173,6 +173,84 @@ module DslProfileController
   include DslProfileView
 end
 
+module BadgePartial
+  include Mountain::HTML::Partial
+
+  label : String
+
+  def initialize(@label : String)
+  end
+
+  def render_partial(builder : Mountain::HTML::Builder) : Void
+    builder.span @label, class: "badge"
+  end
+end
+
+module CardPartial
+  include Mountain::HTML::Partial
+
+  label : String
+
+  def initialize(@label : String)
+  end
+
+  def render_partial(builder : Mountain::HTML::Builder) : Void
+    builder.div class: "card" do
+      builder.partial(BadgePartial.new(@label))
+    end
+  end
+end
+
+module SpecLayout
+  include Mountain::View
+  include Mountain::Layout
+
+  def wrap(content : String, ctx : Mountain::Context) : String
+    if !ctx.path.starts_with("/layout")
+      return content
+    end
+    title = ctx.attr("page_title")
+    title = "Default title" if title == ""
+    html do |h|
+      h.doctype
+      h.html lang: "en" do
+        h.head do
+          h.meta charset: "utf-8"
+          h.title title
+        end
+        h.body do
+          h.header do
+            h.a "Home", href: "/"
+          end
+          h.main do
+            h.raw content
+          end
+          h.footer do
+            h.text "Footer"
+          end
+        end
+      end
+    end
+  end
+end
+
+module LayoutProfileView
+  include Mountain::View
+
+  def show : String
+    set_context_attr("page_title", "Layout Page")
+    fragment do |h|
+      h.h1 "Layout body"
+      h.partial(CardPartial.new(query_param("name")))
+    end
+  end
+end
+
+module LayoutProfileController
+  include Mountain::Controller
+  include LayoutProfileView
+end
+
 module PdfFormat
   include Mountain::Format
 
@@ -228,6 +306,7 @@ end
 
 app = Mountain::Application.new
 app.register_format(PdfFormat.new)
+app.layout(SpecLayout.new)
 app.use(AddHeader.new)
 app.static(root + "/public")
 app.use(Mountain::PageCache.new("mtspec|"))
@@ -342,6 +421,14 @@ end
 
 app.get_html("/dsl/profile") do |ctx|
   DslProfileController.new(ctx).show
+end
+
+app.get_html("/layout/profile") do |ctx|
+  LayoutProfileController.new(ctx).show
+end
+
+app.get_html_with_layout("/layout/custom", Mountain::Layouts::None.new) do |ctx|
+  LayoutProfileController.new(ctx).show
 end
 
 app.get_format("/formats") do |ctx|

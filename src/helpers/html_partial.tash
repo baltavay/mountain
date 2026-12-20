@@ -1,0 +1,6 @@
+# Reusable HTML fragment contract. A partial writes directly into the parent
+# builder so partials can nest without allocating intermediate strings.
+module Mountain::HTML::Partial
+  # Emits this partial's markup into `builder`.
+  abstract def render_partial(builder : Mountain::HTML::Builder) : Void
+end

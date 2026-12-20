@@ -10,6 +10,9 @@ module Mountain::Application
   # Per-application response format registry.
   formats : Mountain::FormatRegistry
 
+  # Default HTML page layout applied by automatic view route helpers.
+  page_layout : Mountain::Layout
+
   # Global middleware applied to every matched route.
   middlewares : Array(Mountain::Middleware)
 
@@ -29,6 +32,7 @@ module Mountain::Application
   def initialize
     @router = Mountain::Router.new("")
     @formats = Mountain::Formats.default_registry()
+    @page_layout = Mountain::Layouts::None.new()
     @middlewares = []
     @before_routing_hooks = []
     @static_root = ""
@@ -47,6 +51,12 @@ module Mountain::Application
   # Registers a response format (used by format chips).
   def register_format(format : Mountain::Format)
     @formats.register(format)
+  end
+
+  # Sets the default HTML layout used by automatic view route helpers.
+  # Configure this before registering view routes.
+  def layout(page_layout : Mountain::Layout)
+    @page_layout = page_layout
   end
 
   # Adds global middleware.
@@ -132,32 +142,50 @@ module Mountain::Application
   # Wraps a view-returning handler so its renderable is written as HTML when
   # the action did not already write a response.
   def render_view_handler(handler : Proc(Mountain::Context, Mountain::Renderable)) : Proc(Mountain::Context, Void)
+    layout = @page_layout
     proc do |ctx|
       view = handler.call(ctx)
       body = view.render
       if body != "" && ctx.response.body == ""
-        ctx.html(body)
+        ctx.html(layout.wrap(body, ctx))
       end
     end
   end
 
-  # Wraps a String-returning handler so its HTML is written when the action
-  # did not already render a response (used by included view modules).
-  def render_html_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+  # Wraps an HTML-returning handler with an explicit layout.
+  def render_html_layout_handler(layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
     proc do |ctx|
       body = handler.call(ctx)
       if body != "" && ctx.response.body == ""
-        ctx.html(body)
+        ctx.html(layout.wrap(body, ctx))
+      end
+    end
+  end
+
+  # Wraps a String-returning handler so its HTML is written (through the
+  # application layout) when the action did not already render a response.
+  def render_html_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+    layout = @page_layout
+    proc do |ctx|
+      body = handler.call(ctx)
+      if body != "" && ctx.response.body == ""
+        ctx.html(layout.wrap(body, ctx))
       end
     end
   end
 
   # Wraps a String-returning handler so the body uses the negotiated request
   # format's content type when the action did not already render a response.
+  # HTML bodies are wrapped by the application layout.
   def render_format_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+    layout = @page_layout
     proc do |ctx|
       body = handler.call(ctx)
       if body != "" && ctx.response.body == ""
+        if ctx.format.symbol == :html
+          body = layout.wrap(body, ctx)
+        end
         ctx.write_format_body(ctx.format, body)
       end
     end
@@ -191,6 +219,42 @@ module Mountain::Application
   # Registers an any-method route returning HTML from a view-returning action.
   def any_html(pattern : String, handler : Proc(Mountain::Context, String))
     @router.any(pattern, render_html_handler(handler))
+  end
+
+  # Registers HTML route helpers with a per-route layout override.
+  def get_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a POST HTML route with a per-route layout override.
+  def post_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a PUT HTML route with a per-route layout override.
+  def put_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a PATCH HTML route with a per-route layout override.
+  def patch_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a DELETE HTML route with a per-route layout override.
+  def delete_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers an any-method HTML route with a per-route layout override.
+  def any_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_html_layout_handler(layout, handler))
   end
 
   # Registers a GET route returning a body rendered for the request format.

@@ -26,6 +26,14 @@ module Mountain::HTML::Builder
     ""
   end
 
+  # Renders a partial into this builder's buffer. Generic over concrete partial
+  # modules so applications that do not use partials do not generate trait
+  # dispatch tables.
+  def partial(part : T) : String forall T where T includes Mountain::HTML::Partial
+    part.render_partial(self)
+    ""
+  end
+
   # Appends `<!DOCTYPE html>`.
   def doctype : String
     Std::Buf.append(@buf, "<!DOCTYPE html>")

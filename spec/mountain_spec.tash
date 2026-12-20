@@ -207,6 +207,14 @@ describe "mountain" do
     expect(r.output).to eq(expected)
   end
 
+  it "wraps views in layouts and renders nested partials" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/layout/profile?name=Kim"))
+    expected = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Layout Page</title></head><body><header><a href=\"/\">Home</a></header><main><h1>Layout body</h1><div class=\"card\"><span class=\"badge\">Kim</span></div></main><footer>Footer</footer></body></html>"
+    expect(r.output).to eq(expected)
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/layout/custom?name=Kim"))
+    expect(r.output).to eq("<h1>Layout body</h1><div class=\"card\"><span class=\"badge\">Kim</span></div>")
+  end
+
   it "negotiates built-in and chip-registered formats" do
     hdr = state.tmp + "/fmt.hdr"
     body = state.tmp + "/fmt.body"

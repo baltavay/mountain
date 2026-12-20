@@ -1,0 +1,9 @@
+# Passthrough layout used when no application layout is configured or when a
+# route explicitly disables layout wrapping.
+module Mountain::Layouts::None
+  include Mountain::Layout
+
+  def wrap(content : String, ctx : Mountain::Context) : String
+    content
+  end
+end
