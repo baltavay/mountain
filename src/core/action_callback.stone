@@ -1,0 +1,26 @@
+# A before/after callback registered on a Mountain controller.
+module Mountain::ActionCallback
+  name : String
+  only : String
+  except : String
+  handler : Proc(Mountain::Context, Void)
+  if_condition : Proc(Mountain::Context, Bool)
+  unless_condition : Proc(Mountain::Context, Bool)
+
+  def initialize(@name : String = "", @only : String = "", @except : String = "",
+    @handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end,
+    @if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    @unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end)
+  end
+
+  def enabled?(ctx : Mountain::Context, action : String) : Bool
+    return false unless Mountain::Router.action_enabled(action, @only, @except)
+
+    @if_condition.call(ctx) && !@unless_condition.call(ctx)
+  end
+end

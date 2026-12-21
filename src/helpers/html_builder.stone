@@ -1,0 +1,1016 @@
+# Low-level HTML builder backing `Mountain::HTML.render` and view templates.
+require "std/buf"
+
+# A builder owns a string buffer; create one, emit tags with block (`div do`)
+# or content (`h1 "Title"`) methods, then call `finish`.
+module Mountain::HTML::Builder
+  buf : Int
+
+  def initialize
+    @buf = Std::Buf.new
+  end
+
+  # Returns the completed markup.
+  def finish : String
+    Std::Buf.to_string(@buf)
+  end
+
+  # Appends raw, unescaped markup.
+  def raw(value : String) : String
+    Std::Buf.append(@buf, value)
+    ""
+  end
+
+  # Appends escaped text.
+  def text(value : String) : String
+    Std::Buf.append_escaped(@buf, value)
+    ""
+  end
+
+  # Renders a partial into this builder's buffer. Generic over concrete partial
+  # modules so applications that do not use partials do not generate trait
+  # dispatch tables.
+  def partial(part : T) : String forall T where T includes Mountain::HTML::Partial
+    part.render_partial(self)
+    ""
+  end
+
+  # Renders the block into one versioned fragment and reuses it across
+  # requests until the version changes or `Mountain::FragmentCache.clear`.
+  def cache(key : String, version : String = "") : String
+    full = Mountain::FragmentCache.key(key, version)
+    cached = Std::Cache.get(full)
+    if cached != ""
+      Std::Buf.append(@buf, cached)
+      return ""
+    end
+
+    previous = @buf
+    @buf = Std::Buf.new
+    Std::Buf.reserve(@buf, 4096)
+    yield
+    rendered = Std::Buf.to_string(@buf)
+    @buf = previous
+    Std::Cache.set(full, rendered) if rendered != ""
+    Std::Buf.append(@buf, rendered)
+    ""
+  end
+
+  # Appends `<!DOCTYPE html>`.
+  def doctype : String
+    Std::Buf.append(@buf, "<!DOCTYPE html>")
+    ""
+  end
+
+  # Appends an HTML comment.
+  def comment(value : String) : String
+    Std::Buf.append(@buf, "<!-- " + value + " -->")
+    ""
+  end
+
+  private def append_attrs(cls : String, id : String, style : String, attrs : String)
+    Std::Buf.append_attr(@buf, "class", cls) if cls != ""
+    Std::Buf.append_attr(@buf, "id", id) if id != ""
+    Std::Buf.append_attr(@buf, "style", style) if style != ""
+    Std::Buf.append(@buf, " " + attrs) if attrs != ""
+  end
+
+  private def append_bool(name : String, enabled : Bool)
+    Std::Buf.append(@buf, " " + name) if enabled
+  end
+
+  private def open_tag(name : String, cls : String, id : String, style : String,
+    attrs : String)
+    Std::Buf.append(@buf, "<" + name)
+    append_attrs(cls, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+  end
+
+  private def close_tag(name : String)
+    Std::Buf.append(@buf, "</" + name + ">")
+  end
+
+  private def void_element(name : String, attrs : String) : String
+    Std::Buf.append(@buf, "<" + name)
+    append_attrs("", "", "", attrs)
+    Std::Buf.append(@buf, ">")
+    ""
+  end
+
+  private def content_element(name : String, content : String, cls : String,
+    id : String, style : String, attrs : String) : String
+    open_tag(name, cls, id, style, attrs)
+    Std::Buf.append_escaped(@buf, content)
+    close_tag(name)
+    ""
+  end
+
+  # Generic block element: `h.tag("p", class: "note") do ... end`.
+  def tag(name : String, class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag(name, class, id, style, attrs)
+    yield
+    close_tag(name)
+    ""
+  end
+
+  # Generic content element with escaped content.
+  def text_tag(name : String, content : String, class : String = "",
+    id : String = "", style : String = "", attrs : String = "") : String
+    content_element(name, content, class, id, style, attrs)
+  end
+
+  # Generic void element.
+  def void_tag(name : String, class : String = "", id : String = "",
+    style : String = "", attrs : String = "") : String
+    Std::Buf.append(@buf, "<" + name)
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    ""
+  end
+
+  # Document root element.
+  def html(lang : String = "", class : String = "", id : String = "",
+    style : String = "", attrs : String = "") : String
+    Std::Buf.append(@buf, "<html")
+    Std::Buf.append_attr(@buf, "lang", lang) if lang != ""
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("html")
+    ""
+  end
+
+  def head(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("head", class, id, style, attrs)
+    yield
+    close_tag("head")
+    ""
+  end
+
+  def body(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("body", class, id, style, attrs)
+    yield
+    close_tag("body")
+    ""
+  end
+
+  def div(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("div", class, id, style, attrs)
+    yield
+    close_tag("div")
+    ""
+  end
+
+  def section(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("section", class, id, style, attrs)
+    yield
+    close_tag("section")
+    ""
+  end
+
+  def article(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("article", class, id, style, attrs)
+    yield
+    close_tag("article")
+    ""
+  end
+
+  def aside(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("aside", class, id, style, attrs)
+    yield
+    close_tag("aside")
+    ""
+  end
+
+  def header(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("header", class, id, style, attrs)
+    yield
+    close_tag("header")
+    ""
+  end
+
+  def footer(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("footer", class, id, style, attrs)
+    yield
+    close_tag("footer")
+    ""
+  end
+
+  def nav(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("nav", class, id, style, attrs)
+    yield
+    close_tag("nav")
+    ""
+  end
+
+  def main(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("main", class, id, style, attrs)
+    yield
+    close_tag("main")
+    ""
+  end
+
+  def form(action : String = "", method : String = "", enctype : String = "",
+    class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    Std::Buf.append(@buf, "<form")
+    Std::Buf.append_attr(@buf, "action", action) if action != ""
+    Std::Buf.append_attr(@buf, "method", method) if method != ""
+    Std::Buf.append_attr(@buf, "enctype", enctype) if enctype != ""
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("form")
+    ""
+  end
+
+  def fieldset(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("fieldset", class, id, style, attrs)
+    yield
+    close_tag("fieldset")
+    ""
+  end
+
+  def figure(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("figure", class, id, style, attrs)
+    yield
+    close_tag("figure")
+    ""
+  end
+
+  def ul(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("ul", class, id, style, attrs)
+    yield
+    close_tag("ul")
+    ""
+  end
+
+  def ol(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("ol", class, id, style, attrs)
+    yield
+    close_tag("ol")
+    ""
+  end
+
+  def dl(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("dl", class, id, style, attrs)
+    yield
+    close_tag("dl")
+    ""
+  end
+
+  def table(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("table", class, id, style, attrs)
+    yield
+    close_tag("table")
+    ""
+  end
+
+  def thead(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("thead", class, id, style, attrs)
+    yield
+    close_tag("thead")
+    ""
+  end
+
+  def tbody(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("tbody", class, id, style, attrs)
+    yield
+    close_tag("tbody")
+    ""
+  end
+
+  def tfoot(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("tfoot", class, id, style, attrs)
+    yield
+    close_tag("tfoot")
+    ""
+  end
+
+  def tr(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("tr", class, id, style, attrs)
+    yield
+    close_tag("tr")
+    ""
+  end
+
+  def select(name : String = "", multiple : Bool = false,
+    required : Bool = false, disabled : Bool = false, class : String = "",
+    id : String = "", style : String = "", attrs : String = "") : String
+    Std::Buf.append(@buf, "<select")
+    Std::Buf.append_attr(@buf, "name", name) if name != ""
+    append_bool("multiple", multiple)
+    append_bool("required", required)
+    append_bool("disabled", disabled)
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("select")
+    ""
+  end
+
+  def optgroup(label : String = "", class : String = "", id : String = "",
+    style : String = "", attrs : String = "") : String
+    Std::Buf.append(@buf, "<optgroup")
+    Std::Buf.append_attr(@buf, "label", label) if label != ""
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("optgroup")
+    ""
+  end
+
+  def datalist(id : String = "", class : String = "", style : String = "",
+    attrs : String = "") : String
+    Std::Buf.append(@buf, "<datalist")
+    Std::Buf.append_attr(@buf, "id", id) if id != ""
+    append_attrs(class, "", style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("datalist")
+    ""
+  end
+
+  def textarea(name : String = "", rows : String = "", cols : String = "",
+    placeholder : String = "", required : Bool = false, disabled : Bool = false,
+    class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    Std::Buf.append(@buf, "<textarea")
+    Std::Buf.append_attr(@buf, "name", name) if name != ""
+    Std::Buf.append_attr(@buf, "rows", rows) if rows != ""
+    Std::Buf.append_attr(@buf, "cols", cols) if cols != ""
+    Std::Buf.append_attr(@buf, "placeholder", placeholder) if placeholder != ""
+    append_bool("required", required)
+    append_bool("disabled", disabled)
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("textarea")
+    ""
+  end
+
+  def script(src : String = "", type : String = "", defer : Bool = false,
+    async : Bool = false, class : String = "", id : String = "",
+    style : String = "", attrs : String = "") : String
+    Std::Buf.append(@buf, "<script")
+    Std::Buf.append_attr(@buf, "src", src) if src != ""
+    Std::Buf.append_attr(@buf, "type", type) if type != ""
+    append_bool("defer", defer)
+    append_bool("async", async)
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("script")
+    ""
+  end
+
+  def style(media : String = "", class : String = "", id : String = "",
+    attrs : String = "") : String
+    Std::Buf.append(@buf, "<style")
+    Std::Buf.append_attr(@buf, "media", media) if media != ""
+    append_attrs(class, id, "", attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("style")
+    ""
+  end
+
+  def iframe(src : String = "", width : String = "", height : String = "",
+    title : String = "", class : String = "", id : String = "",
+    style : String = "", attrs : String = "") : String
+    Std::Buf.append(@buf, "<iframe")
+    Std::Buf.append_attr(@buf, "src", src) if src != ""
+    Std::Buf.append_attr(@buf, "width", width) if width != ""
+    Std::Buf.append_attr(@buf, "height", height) if height != ""
+    Std::Buf.append_attr(@buf, "title", title) if title != ""
+    append_attrs(class, id, style, attrs)
+    Std::Buf.append(@buf, ">")
+    yield
+    close_tag("iframe")
+    ""
+  end
+
+  def template(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("template", class, id, style, attrs)
+    yield
+    close_tag("template")
+    ""
+  end
+
+  def noscript(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("noscript", class, id, style, attrs)
+    yield
+    close_tag("noscript")
+    ""
+  end
+
+  def picture(class : String = "", id : String = "", style : String = "",
+    attrs : String = "") : String
+    open_tag("picture", class, id, style, attrs)
+    yield
+    close_tag("picture")
+    ""
+  end
+
+  def video(src : String = "", controls : Bool = false, width : String = "",
+    height : String = "", poster : String = "", autoplay : Bool = false,
+    loop : Bool = false, muted : Bool = false, class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<video")
+      Std::Buf.append_attr(@buf, "src", src) if src != ""
+      append_bool("controls", controls)
+      Std::Buf.append_attr(@buf, "width", width) if width != ""
+      Std::Buf.append_attr(@buf, "height", height) if height != ""
+      Std::Buf.append_attr(@buf, "poster", poster) if poster != ""
+      append_bool("autoplay", autoplay)
+      append_bool("loop", loop)
+      append_bool("muted", muted)
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      yield
+      close_tag("video")
+      ""
+    end
+
+    def audio(src : String = "", controls : Bool = false,
+      autoplay : Bool = false, loop : Bool = false, muted : Bool = false,
+      class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      Std::Buf.append(@buf, "<audio")
+      Std::Buf.append_attr(@buf, "src", src) if src != ""
+      append_bool("controls", controls)
+      append_bool("autoplay", autoplay)
+      append_bool("loop", loop)
+      append_bool("muted", muted)
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      yield
+      close_tag("audio")
+      ""
+    end
+
+    def canvas(width : String = "", height : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<canvas")
+      Std::Buf.append_attr(@buf, "width", width) if width != ""
+      Std::Buf.append_attr(@buf, "height", height) if height != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      yield
+      close_tag("canvas")
+      ""
+    end
+
+    def details(open : Bool = false, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<details")
+      append_bool("open", open)
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      yield
+      close_tag("details")
+      ""
+    end
+
+    def dialog(open : Bool = false, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<dialog")
+      append_bool("open", open)
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      yield
+      close_tag("dialog")
+      ""
+    end
+
+    def menu(class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      open_tag("menu", class, id, style, attrs)
+      yield
+      close_tag("menu")
+      ""
+    end
+
+    def hgroup(class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      open_tag("hgroup", class, id, style, attrs)
+      yield
+      close_tag("hgroup")
+      ""
+    end
+
+    def search(class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      open_tag("search", class, id, style, attrs)
+      yield
+      close_tag("search")
+      ""
+    end
+
+    # Void elements.
+    def meta(name : String = "", content : String = "", charset : String = "",
+      http_equiv : String = "", property : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<meta")
+      Std::Buf.append_attr(@buf, "name", name) if name != ""
+      Std::Buf.append_attr(@buf, "content", content) if content != ""
+      Std::Buf.append_attr(@buf, "charset", charset) if charset != ""
+      Std::Buf.append_attr(@buf, "http-equiv", http_equiv) if http_equiv != ""
+      Std::Buf.append_attr(@buf, "property", property) if property != ""
+      Std::Buf.append(@buf, " " + attrs) if attrs != ""
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def link(rel : String = "", href : String = "", type : String = "",
+      media : String = "", class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<link")
+      Std::Buf.append_attr(@buf, "rel", rel) if rel != ""
+      Std::Buf.append_attr(@buf, "href", href) if href != ""
+      Std::Buf.append_attr(@buf, "type", type) if type != ""
+      Std::Buf.append_attr(@buf, "media", media) if media != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def img(src : String = "", alt : String = "", width : String = "",
+      height : String = "", loading : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<img")
+      Std::Buf.append_attr(@buf, "src", src) if src != ""
+      Std::Buf.append_attr(@buf, "alt", alt) if alt != ""
+      Std::Buf.append_attr(@buf, "width", width) if width != ""
+      Std::Buf.append_attr(@buf, "height", height) if height != ""
+      Std::Buf.append_attr(@buf, "loading", loading) if loading != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def input(type : String = "", name : String = "", value : String = "",
+      placeholder : String = "", min : String = "", max : String = "",
+      step : String = "", required : Bool = false, disabled : Bool = false,
+      checked : Bool = false, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<input")
+      Std::Buf.append_attr(@buf, "type", type) if type != ""
+      Std::Buf.append_attr(@buf, "name", name) if name != ""
+      Std::Buf.append_attr(@buf, "value", value) if value != ""
+      Std::Buf.append_attr(@buf, "placeholder", placeholder) if placeholder != ""
+      Std::Buf.append_attr(@buf, "min", min) if min != ""
+      Std::Buf.append_attr(@buf, "max", max) if max != ""
+      Std::Buf.append_attr(@buf, "step", step) if step != ""
+      append_bool("required", required)
+      append_bool("disabled", disabled)
+      append_bool("checked", checked)
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def br(class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      Std::Buf.append(@buf, "<br")
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def hr(class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      Std::Buf.append(@buf, "<hr")
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def source(src : String = "", type : String = "", media : String = "",
+      srcset : String = "", sizes : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<source")
+      Std::Buf.append_attr(@buf, "src", src) if src != ""
+      Std::Buf.append_attr(@buf, "type", type) if type != ""
+      Std::Buf.append_attr(@buf, "media", media) if media != ""
+      Std::Buf.append_attr(@buf, "srcset", srcset) if srcset != ""
+      Std::Buf.append_attr(@buf, "sizes", sizes) if sizes != ""
+      Std::Buf.append(@buf, " " + attrs) if attrs != ""
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def area(href : String = "", alt : String = "", shape : String = "",
+      coords : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<area")
+      Std::Buf.append_attr(@buf, "href", href) if href != ""
+      Std::Buf.append_attr(@buf, "alt", alt) if alt != ""
+      Std::Buf.append_attr(@buf, "shape", shape) if shape != ""
+      Std::Buf.append_attr(@buf, "coords", coords) if coords != ""
+      Std::Buf.append(@buf, " " + attrs) if attrs != ""
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def base(href : String = "", target : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<base")
+      Std::Buf.append_attr(@buf, "href", href) if href != ""
+      Std::Buf.append_attr(@buf, "target", target) if target != ""
+      Std::Buf.append(@buf, " " + attrs) if attrs != ""
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def col(span : String = "", class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<col")
+      Std::Buf.append_attr(@buf, "span", span) if span != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def embed(src : String = "", type : String = "", width : String = "",
+      height : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<embed")
+      Std::Buf.append_attr(@buf, "src", src) if src != ""
+      Std::Buf.append_attr(@buf, "type", type) if type != ""
+      Std::Buf.append_attr(@buf, "width", width) if width != ""
+      Std::Buf.append_attr(@buf, "height", height) if height != ""
+      Std::Buf.append(@buf, " " + attrs) if attrs != ""
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def param(name : String = "", value : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<param")
+      Std::Buf.append_attr(@buf, "name", name) if name != ""
+      Std::Buf.append_attr(@buf, "value", value) if value != ""
+      Std::Buf.append(@buf, " " + attrs) if attrs != ""
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def track(src : String = "", kind : String = "", srclang : String = "",
+      label : String = "", default : Bool = false, attrs : String = "") : String
+      Std::Buf.append(@buf, "<track")
+      Std::Buf.append_attr(@buf, "src", src) if src != ""
+      Std::Buf.append_attr(@buf, "kind", kind) if kind != ""
+      Std::Buf.append_attr(@buf, "srclang", srclang) if srclang != ""
+      Std::Buf.append_attr(@buf, "label", label) if label != ""
+      append_bool("default", default)
+      Std::Buf.append(@buf, " " + attrs) if attrs != ""
+      Std::Buf.append(@buf, ">")
+      ""
+    end
+
+    def wbr : String
+      Std::Buf.append(@buf, "<wbr>")
+      ""
+    end
+
+    # Content elements with escaped text.
+    def title(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("title", content, class, id, style, attrs)
+    end
+
+    def h1(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("h1", content, class, id, style, attrs)
+    end
+
+    def h2(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("h2", content, class, id, style, attrs)
+    end
+
+    def h3(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("h3", content, class, id, style, attrs)
+    end
+
+    def h4(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("h4", content, class, id, style, attrs)
+    end
+
+    def h5(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("h5", content, class, id, style, attrs)
+    end
+
+    def h6(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("h6", content, class, id, style, attrs)
+    end
+
+    def p(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("p", content, class, id, style, attrs)
+    end
+
+    def span(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("span", content, class, id, style, attrs)
+    end
+
+    def a(content : String, href : String = "", target : String = "",
+      rel : String = "", title : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<a")
+      Std::Buf.append_attr(@buf, "href", href) if href != ""
+      Std::Buf.append_attr(@buf, "target", target) if target != ""
+      Std::Buf.append_attr(@buf, "rel", rel) if rel != ""
+      Std::Buf.append_attr(@buf, "title", title) if title != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("a")
+      ""
+    end
+
+    def button(content : String, type : String = "", name : String = "",
+      value : String = "", disabled : Bool = false, class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<button")
+      Std::Buf.append_attr(@buf, "type", type) if type != ""
+      Std::Buf.append_attr(@buf, "name", name) if name != ""
+      Std::Buf.append_attr(@buf, "value", value) if value != ""
+      append_bool("disabled", disabled)
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("button")
+      ""
+    end
+
+    def label(content : String, for_id : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<label")
+      Std::Buf.append_attr(@buf, "for", for_id) if for_id != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("label")
+      ""
+    end
+
+    def li(content : String, value : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<li")
+      Std::Buf.append_attr(@buf, "value", value) if value != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("li")
+      ""
+    end
+
+    def td(content : String, colspan : String = "", rowspan : String = "",
+      class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      Std::Buf.append(@buf, "<td")
+      Std::Buf.append_attr(@buf, "colspan", colspan) if colspan != ""
+      Std::Buf.append_attr(@buf, "rowspan", rowspan) if rowspan != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("td")
+      ""
+    end
+
+    def th(content : String, scope : String = "", colspan : String = "",
+      rowspan : String = "", class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<th")
+      Std::Buf.append_attr(@buf, "scope", scope) if scope != ""
+      Std::Buf.append_attr(@buf, "colspan", colspan) if colspan != ""
+      Std::Buf.append_attr(@buf, "rowspan", rowspan) if rowspan != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("th")
+      ""
+    end
+
+    def dt(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("dt", content, class, id, style, attrs)
+    end
+
+    def dd(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("dd", content, class, id, style, attrs)
+    end
+
+    def option(content : String, value : String = "", selected : Bool = false,
+      disabled : Bool = false, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<option")
+      Std::Buf.append_attr(@buf, "value", value) if value != ""
+      append_bool("selected", selected)
+      append_bool("disabled", disabled)
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("option")
+      ""
+    end
+
+    def strong(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("strong", content, class, id, style, attrs)
+    end
+
+    def em(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("em", content, class, id, style, attrs)
+    end
+
+    def code(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("code", content, class, id, style, attrs)
+    end
+
+    def pre(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("pre", content, class, id, style, attrs)
+    end
+
+    def blockquote(content : String, cite : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<blockquote")
+      Std::Buf.append_attr(@buf, "cite", cite) if cite != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("blockquote")
+      ""
+    end
+
+    def small(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("small", content, class, id, style, attrs)
+    end
+
+    def mark(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("mark", content, class, id, style, attrs)
+    end
+
+    def del(content : String, cite : String = "", datetime : String = "",
+      class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      Std::Buf.append(@buf, "<del")
+      Std::Buf.append_attr(@buf, "cite", cite) if cite != ""
+      Std::Buf.append_attr(@buf, "datetime", datetime) if datetime != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("del")
+      ""
+    end
+
+    def ins(content : String, cite : String = "", datetime : String = "",
+      class : String = "", id : String = "", style : String = "",
+      attrs : String = "") : String
+      Std::Buf.append(@buf, "<ins")
+      Std::Buf.append_attr(@buf, "cite", cite) if cite != ""
+      Std::Buf.append_attr(@buf, "datetime", datetime) if datetime != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("ins")
+      ""
+    end
+
+    def abbr(content : String, title : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<abbr")
+      Std::Buf.append_attr(@buf, "title", title) if title != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("abbr")
+      ""
+    end
+
+    def cite(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("cite", content, class, id, style, attrs)
+    end
+
+    def q(content : String, cite : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<q")
+      Std::Buf.append_attr(@buf, "cite", cite) if cite != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("q")
+      ""
+    end
+
+    def time(content : String, datetime : String = "", class : String = "",
+      id : String = "", style : String = "", attrs : String = "") : String
+      Std::Buf.append(@buf, "<time")
+      Std::Buf.append_attr(@buf, "datetime", datetime) if datetime != ""
+      append_attrs(class, id, style, attrs)
+      Std::Buf.append(@buf, ">")
+      Std::Buf.append_escaped(@buf, content)
+      close_tag("time")
+      ""
+    end
+
+    def kbd(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("kbd", content, class, id, style, attrs)
+    end
+
+    def samp(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("samp", content, class, id, style, attrs)
+    end
+
+    def var(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("var", content, class, id, style, attrs)
+    end
+
+    def sub(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("sub", content, class, id, style, attrs)
+    end
+
+    def sup(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("sup", content, class, id, style, attrs)
+    end
+
+    def b(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("b", content, class, id, style, attrs)
+    end
+
+    def i(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("i", content, class, id, style, attrs)
+    end
+
+    def u(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("u", content, class, id, style, attrs)
+    end
+
+    def s(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("s", content, class, id, style, attrs)
+    end
+
+    def caption(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("caption", content, class, id, style, attrs)
+    end
+
+    def summary(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("summary", content, class, id, style, attrs)
+    end
+
+    def figcaption(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("figcaption", content, class, id, style, attrs)
+    end
+
+    def legend(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("legend", content, class, id, style, attrs)
+    end
+
+    def address(content : String, class : String = "", id : String = "",
+      style : String = "", attrs : String = "") : String
+      content_element("address", content, class, id, style, attrs)
+    end
+  end

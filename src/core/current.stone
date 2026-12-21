@@ -1,0 +1,100 @@
+# Request-local state for the current process, mirroring Rails' Current.
+module Mountain::Current
+
+  def self.key(name : String) : String
+    "mountain.current." + name
+  end
+
+  def self.put(name : String, value : String)
+    Std::Process.put(Mountain::Current.key(name), value)
+  end
+
+  def self.read(name : String) : String
+    value = Std::Process.get(Mountain::Current.key(name))
+    if value.some?
+      value.value
+    else
+      ""
+    end
+  end
+
+  def self.read_int(name : String) : Int
+    raw = Mountain::Current.read(name)
+    if raw == ""
+      0
+    else
+      raw.to_i
+    end
+  end
+
+  def self.put_int(name : String, value : Int)
+    Mountain::Current.put(name, "#{value}")
+  end
+
+  # Captures immutable request fields at the start of request dispatch.
+  def self.capture_request(ctx : Mountain::Context)
+    Std::Process.erase(Mountain::Current.key("user_id"))
+    Std::Process.erase(Mountain::Current.key("user_email"))
+    Mountain::Current.put("request_path", ctx.path)
+    Mountain::Current.put("request_method", ctx.method)
+    Mountain::Current.put("query", ctx.query)
+    Mountain::Current.put("host", ctx.request.header("host"))
+    Mountain::Current.put("locale", ctx.locale)
+    Mountain::Current.put("user_agent", ctx.user_agent)
+    Mountain::Current.put("remote_addr", ctx.remote_addr)
+  end
+
+  # Stores the authenticated user for the current request process.
+  def self.set_user(user_id : Int, email : String)
+    Mountain::Current.put_int("user_id", user_id)
+    Mountain::Current.put("user_email", email)
+  end
+
+  def self.request_path : String
+    Mountain::Current.read("request_path")
+  end
+
+  def self.request_method : String
+    Mountain::Current.read("request_method")
+  end
+
+  def self.query : String
+    Mountain::Current.read("query")
+  end
+
+  def self.host : String
+    Mountain::Current.read("host")
+  end
+
+  def self.locale : String
+    Mountain::Current.read("locale")
+  end
+
+  def self.user_agent : String
+    Mountain::Current.read("user_agent")
+  end
+
+  def self.remote_addr : String
+    Mountain::Current.read("remote_addr")
+  end
+
+  def self.user_id : Int
+    Mountain::Current.read_int("user_id")
+  end
+
+  def self.user_email : String
+    Mountain::Current.read("user_email")
+  end
+
+  def self.user? : Bool
+    Mountain::Current.user_id > 0
+  end
+
+  # Clears known current-state keys from the process dictionary.
+  def self.reset
+    names = ["request_path", "request_method", "query", "host", "locale", "user_agent", "remote_addr", "user_id", "user_email"]
+    names.each do |name|
+      Std::Process.erase(Mountain::Current.key(name))
+    end
+  end
+end

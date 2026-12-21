@@ -1,0 +1,21 @@
+# Stimulus flash-message markup helpers.
+module Mountain::Flash
+
+  # Appends a flash message div when `msg` is non-empty.
+  def self.div(b : Int, kind : String, msg : String)
+    if msg != ""
+      Mountain::HTML.raw(b, "<div data-controller=\"flash\" data-flash-type-value=\"" + kind + "\" data-flash-message-value=\"")
+      Mountain::HTML.txt(b, msg)
+      Mountain::HTML.raw(b, "\"></div>")
+    end
+  end
+
+  # Renders success/failure/info flash divs from query parameters.
+  def self.from_query(query : String) : String
+    b = Std::Buf.new
+    Mountain::Flash.div(b, "success", Std::Url.query_get(query, "msg"))
+    Mountain::Flash.div(b, "failure", Std::Url.query_get(query, "err"))
+    Mountain::Flash.div(b, "info", Std::Url.query_get(query, "info"))
+    Std::Buf.to_string(b)
+  end
+end

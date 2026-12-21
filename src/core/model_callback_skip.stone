@@ -1,0 +1,24 @@
+# A Rails-style skip entry for a model lifecycle callback.
+module Mountain::ModelCallbackSkip
+  event : String
+  kind : String
+  name : String
+  on : String
+
+  def initialize(@event : String, @kind : String, @name : String = "",
+    @on : String = "")
+  end
+
+  def matches?(callback_kind : String, callback_event : String,
+    callback_name : String, operation : String) : Bool
+    return false unless @kind == "all" || @kind == callback_kind
+
+    return false unless @event == callback_event
+
+    return false unless @name == callback_name
+
+    return false if @on != "" && operation != "" && !Mountain::Params.csv_has(@on, operation)
+
+    true
+  end
+end

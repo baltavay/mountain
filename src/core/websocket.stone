@@ -1,0 +1,29 @@
+# Blocking WebSocket connection wrapper for Mountain route handlers.
+module Mountain::WebSocket
+  stream : Std::Http::Stream
+
+  def initialize(handle : Int)
+    @stream = Std::Http::Stream.new(handle)
+  end
+
+  def send_text(text : String) : Bool
+    @stream.ws_send_text(text)
+  end
+
+  def send_binary(data : String) : Bool
+    @stream.ws_send_binary(data)
+  end
+
+  # Blocks until a text/binary message arrives; returns "" on close.
+  def receive : String
+    @stream.ws_receive
+  end
+
+  def close(code : Int = 1000, reason : String = "") : Bool
+    @stream.ws_close(code, reason)
+  end
+
+  def closed? : Bool
+    @stream.closed?
+  end
+end

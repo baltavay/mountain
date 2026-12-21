@@ -1,0 +1,99 @@
+# Test helpers for the Mountain spec suite.
+require "spec"
+require "./command_result"
+
+module MountainSpecHelper
+
+  def self.root : String
+    r = Std::Env.get("STONE_SPEC_ROOT")
+    return "." if r == ""
+
+    r
+  end
+
+  def self.stonec : String
+    v = Std::Env.get("STONEC")
+    return v if v != ""
+
+    MountainSpecHelper.root + "/../stone/build/stonec"
+  end
+
+  def self.quote(s : String) : String
+    "'" + s + "'"
+  end
+
+  def self.dirname(path : String) : String
+    i = path.length - 1
+    while i >= 0
+      if path.byte_at(i) == 47
+        return "/" if i == 0
+
+        return path.substring(0, i)
+      end
+      i = i - 1
+    end
+    "."
+  end
+
+  def self.mkdirs(path : String) : Void
+    r = Std::Fs.mkdirs(path)
+    Std::SpecRunner.fail("mkdirs failed for #{path}: " + r.error) if r.err?
+  end
+
+  def self.write(path : String, content : String) : Void
+    MountainSpecHelper.mkdirs(MountainSpecHelper.dirname(path))
+    r = Std::Fs.write(path, content)
+    Std::SpecRunner.fail("write failed for #{path}: " + r.error) if r.err?
+  end
+
+  def self.read(path : String) : String
+    Std::Fs.read(path)
+  end
+
+  def self.exists?(path : String) : Bool
+    Std::Fs.exists(path)
+  end
+
+  def self.tmpdir : String
+    d = Std::Fs.capture("mktemp -d /tmp/mountain_spec.XXXXXX").strip
+    Std::SpecRunner.fail("mktemp -d failed") if d == ""
+    d
+  end
+
+  def self.rm_rf(path : String) : Void
+    Std::Fs.run("rm -rf " + MountainSpecHelper.quote(path))
+  end
+
+  def self.run(command : String) : MountainCommandResult
+    marker = "\n__MOUNTAIN_SPEC_EXIT__:"
+    raw = Std::Fs.capture("( " + command + " ) 2>&1; printf '" + marker + "%s' \"$?\"")
+    idx = raw.index_of(marker)
+    return MountainCommandResult.new(-1, raw) if idx < 0
+
+    out = raw.substring(0, idx)
+    while out.ends_with("\n")
+      out = out.substring(0, out.length - 1)
+    end
+    status_text = raw.substring(idx + marker.length, raw.length - idx - marker.length)
+    MountainCommandResult.new(status_text.to_i, out)
+  end
+
+  def self.fail_with(label : String, detail : String) : Void
+    Std::SpecRunner.fail(label + ": " + detail)
+  end
+
+  def self.count_occurrences(s : String, needle : String) : Int
+    count = 0
+    pos = 0
+    return 0 if needle == ""
+
+    while pos < s.length
+      idx = s.substring(pos, s.length - pos).index_of(needle)
+      return count if idx < 0
+
+      count = count + 1
+      pos = pos + idx + needle.length
+    end
+    count
+  end
+end

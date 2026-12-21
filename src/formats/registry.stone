@@ -1,0 +1,131 @@
+# Per-application response format registry.
+# Built-in formats are installed by default; chips add formats by calling
+# `app.register_format(MyFormat.new)` (or `app.formats.register(...)`).
+module Mountain::FormatRegistry
+  # Registered format implementations, in registration order.
+  formats : Array(Mountain::Format)
+
+  # Creates a registry with the built-in formats pre-registered.
+  def initialize
+    @formats = []
+    @formats.push(Mountain::Formats::HTML.new)
+    @formats.push(Mountain::Formats::JSON.new)
+    @formats.push(Mountain::Formats::Text.new)
+    @formats.push(Mountain::Formats::XML.new)
+    @formats.push(Mountain::Formats::CSV.new)
+    @formats.push(Mountain::Formats::JS.new)
+  end
+
+  # Registers a format, replacing an existing format with the same symbol.
+  def register(format : Mountain::Format)
+    i = 0
+    while i < @formats.length
+      existing = @formats[i]
+      if existing.symbol == format.symbol
+        @formats[i] = format
+        return
+      end
+      i = i + 1
+    end
+    @formats.push(format)
+  end
+
+  # Returns the default format (HTML).
+  def default : Mountain::Format
+    @formats[0]
+  end
+
+  # Returns the format for `wanted`, falling back to the default format.
+  def get(wanted : Symbol) : Mountain::Format
+    i = 0
+    while i < @formats.length
+      f = @formats[i]
+      return f if f.symbol == wanted
+
+      i = i + 1
+    end
+    @formats[0]
+  end
+
+  # Finds a format by symbol.
+  def find_symbol(wanted : Symbol) : Option(Mountain::Format)
+    i = 0
+    while i < @formats.length
+      f = @formats[i]
+      return Some(f) if f.symbol == wanted
+
+      i = i + 1
+    end
+    None
+  end
+
+  # Finds a format by canonical name or extension.
+  def find_name(name : String) : Option(Mountain::Format)
+    key = name.strip.downcase
+    i = 0
+    while i < @formats.length
+      f = @formats[i]
+      return Some(f) if f.name.downcase == key || f.extension.downcase == key
+
+      i = i + 1
+    end
+    None
+  end
+
+  # Finds a format by file extension.
+  def find_extension(ext : String) : Option(Mountain::Format)
+    key = ext.strip.downcase
+    i = 0
+    while i < @formats.length
+      f = @formats[i]
+      return Some(f) if f.extension.downcase == key
+
+      i = i + 1
+    end
+    None
+  end
+
+  # Finds a format whose content type matches media type `media`.
+  def find_media(media : String) : Option(Mountain::Format)
+    key = Mountain::Formats.base_type(media)
+    i = 0
+    while i < @formats.length
+      f = @formats[i]
+      return Some(f) if Mountain::Formats.base_type(f.content_type) == key
+
+      i = i + 1
+    end
+    None
+  end
+
+  # Finds a format matching a media-type prefix such as `"text/"` or
+  # `"application/"`.
+  def find_media_prefix(prefix : String) : Option(Mountain::Format)
+    key = prefix.downcase
+    i = 0
+    while i < @formats.length
+      f = @formats[i]
+      return Some(f) if Mountain::Formats.base_type(f.content_type).starts_with(key)
+
+      i = i + 1
+    end
+    None
+  end
+
+  # Returns a format's content type, or the default content type when absent.
+  def content_type(symbol : Symbol) : String
+    get(symbol).content_type
+  end
+
+  # Returns true when `wanted` is registered.
+  def known?(wanted : Symbol) : Bool
+    i = 0
+    while i < @formats.length
+      f = @formats[i]
+      return true if f.symbol == wanted
+
+      i = i + 1
+    end
+    false
+  end
+end

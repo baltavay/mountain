@@ -1,0 +1,53 @@
+# Nested strong-parameter group exposed by `ActionParams#require`.
+module Mountain::ParameterGroup
+  params : Mountain::ActionParams
+  prefix : String
+
+  def initialize(@params : Mountain::ActionParams, @prefix : String)
+  end
+
+  # Returns a parameter from the group, or an empty string.
+  def get(name : String) : String
+    @params.get(full_key(name))
+  end
+
+  # Returns true when the group contains `name`.
+  def has?(name : String) : Bool
+    @params.has?(full_key(name))
+  end
+
+  # Returns the string value of `name`, or `fallback`.
+  def string(name : String, fallback : String = "") : String
+    return @params.get(full_key(name)) if has?(name)
+
+    fallback
+  end
+
+  # Returns the integer value of `name`, or `fallback`.
+  def int(name : String, fallback : Int = 0) : Int
+    raw = get(name).strip
+    return fallback if raw == ""
+
+    raw.to_i
+  end
+
+  # Returns a nested parameter group.
+  def group(name : String) : Mountain::ParameterGroup
+    Mountain::ParameterGroup.new(@params, full_key(name))
+  end
+
+  # Permits only the listed names, matching `ActionController::Parameters#permit`.
+  def permit(names : Array(String)) : Hash(String, String)
+    out : Hash(String, String) = {}
+    names.each do |name|
+      key = full_key(name)
+      out[name] = @params.get(key) if @params.has?(key)
+    end
+    out
+  end
+
+  # Returns the fully-qualified bracketed parameter key.
+  def full_key(name : String) : String
+    @prefix + "[" + name + "]"
+  end
+end

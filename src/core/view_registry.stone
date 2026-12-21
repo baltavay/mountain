@@ -1,0 +1,37 @@
+# Controller/action-to-view registration used by implicit default rendering.
+module Mountain::ViewRegistry
+  entries : Array(Mountain::ViewEntry)
+
+  def initialize
+    @entries = []
+  end
+
+  # Registers `handler` as the conventional view for `controller#action`.
+  def register(controller : String, action : String,
+    handler : Proc(Mountain::Context, String))
+    @entries.push(Mountain::ViewEntry.new(controller, action, handler))
+  end
+
+  # Returns true when a view is registered for `controller#action`.
+  def has?(controller : String, action : String) : Bool
+    i = 0
+    while i < @entries.length
+      return true if @entries[i].matches?(controller, action)
+
+      i = i + 1
+    end
+    false
+  end
+
+  # Renders the conventional view for `controller#action`, or "" when absent.
+  def render(ctx : Mountain::Context, controller : String,
+    action : String) : String
+    i = 0
+    while i < @entries.length
+      return @entries[i].render(ctx) if @entries[i].matches?(controller, action)
+
+      i = i + 1
+    end
+    ""
+  end
+end

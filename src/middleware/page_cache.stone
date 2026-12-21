@@ -1,0 +1,138 @@
+# In-process full-page cache for anonymous public GET requests.
+module Mountain::PageCache
+  include Mountain::Middleware
+
+  # Optional key prefix to isolate caches between scopes or applications.
+  prefix : String
+
+  def initialize(@prefix : String = "")
+  end
+
+  def cacheable_path(path : String) : Bool
+    if path.starts_with("/admin") || path.starts_with("/rails/active_storage") || path.starts_with("/leads")
+      return false
+    end
+    true
+  end
+
+  def compressible_type(ct : String) : Bool
+    ct.starts_with("text/") || ct.contains("json") || ct.contains("javascript") || ct.contains("xml")
+  end
+
+  def wants_gzip(ctx : Mountain::Context) : Bool
+    ctx.request.header("accept-encoding").downcase.contains("gzip")
+  end
+
+  # Mirrors a cache entry under the raw request signature so the HTTP worker
+  # can serve later matching requests without spawning a request process.
+  def fast_store(ctx : Mountain::Context, body : String, ct : String, gz : String)
+    return if body == "" || ct == ""
+
+    sig = Std::Http.fast_cache_key(ctx.http)
+    return if sig == ""
+
+    base = "fp|" + @prefix + "|" + sig
+    Std::Cache.set(base + "|b", body)
+    Std::Cache.set(base + "|c", ct)
+    Std::Cache.set(base + "|g", gz) if gz != ""
+  end
+
+  def crc_meta(body : String) : String
+    "#{Std::Compression.content_hash(body)}:#{body.length}"
+  end
+
+  # Compress dynamically rendered responses on a content-validated cache so the
+  # zlib cost is paid only when the body changes. This covers query-string
+  # requests that intentionally bypass the full-page cache.
+  def compress_dynamic(ctx : Mountain::Context, nxt : Proc(Void), accept_gzip : Bool)
+    nxt.call
+    return if ctx.response.status != 200
+
+    ct = ctx.response.content_type
+    body = ctx.response.body
+    return if ct == "" || body.length < 256 || !compressible_type(ct) || !accept_gzip
+
+    host = ctx.request.header("host")
+    base = "gz|" + @prefix + "|" + ctx.locale + "|" + host + "|" + ctx.format.symbol.to_s + "|" + ctx.path + "|" + ctx.query
+    meta = crc_meta(body)
+    gkey = base + "|g"
+    mkey = base + "|m"
+    gz = Std::Cache.get(gkey)
+    cached_ok = gz.length > 0 && Std::Cache.get(mkey) == meta
+    if accept_gzip && !cached_ok
+      gz = Std::Compression.gzip(body)
+      if gz.length > 0 && gz.length < body.length
+        Std::Cache.set(gkey, gz)
+        Std::Cache.set(mkey, meta)
+        cached_ok = true
+      else
+        gz = ""
+      end
+    end
+    if accept_gzip && cached_ok
+      ctx.response.body = gz
+      ctx.header("Content-Encoding", "gzip")
+      ctx.header("Vary", "Accept-Encoding")
+    end
+  end
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if ctx.effective_method != "GET" || !ctx.format_known || !cacheable_path(ctx.path)
+      nxt.call
+      return
+    end
+    accept_gzip = wants_gzip(ctx)
+    if ctx.query.length != 0
+      compress_dynamic(ctx, nxt, accept_gzip)
+      return
+    end
+    host = ctx.request.header("host")
+    base = @prefix + "pc|" + ctx.locale + "|" + host + "|" + ctx.format.symbol.to_s + "|" + ctx.path
+    bkey = "b|" + base
+    ckey = "c|" + base
+    gkey = "g|" + base
+    body = Std::Cache.get(bkey)
+    if body.length > 0
+      ct = Std::Cache.get(ckey)
+      ct = "text/html; charset=utf-8" if ct == ""
+      gz = Std::Cache.get(gkey)
+      fast_store(ctx, body, ct, gz)
+      ctx.response.status = 200
+      ctx.response.content_type = ct
+      if accept_gzip
+        if gz.length > 0
+          ctx.response.body = gz
+          ctx.header("Content-Encoding", "gzip")
+          ctx.header("Vary", "Accept-Encoding")
+        else
+          ctx.response.body = body
+        end
+      else
+        ctx.response.body = body
+      end
+      return
+    end
+    nxt.call
+    if ctx.response.status == 200 && ctx.response.body.length > 0
+      ct = ctx.response.content_type
+      if ct != ""
+        render_body = ctx.response.body
+        Std::Cache.set(bkey, render_body)
+        Std::Cache.set(ckey, ct)
+        gz = ""
+        if compressible_type(ct) && render_body.length >= 256
+          gz = Std::Compression.gzip(render_body)
+          if gz.length > 0
+            Std::Cache.set(gkey, gz)
+            ctx.header("Vary", "Accept-Encoding")
+            if accept_gzip
+              ctx.response.body = gz
+              ctx.header("Content-Encoding", "gzip")
+            end
+          end
+        end
+        fast_store(ctx, render_body, ct, gz)
+      end
+    end
+  end
+end

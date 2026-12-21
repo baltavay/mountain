@@ -1,0 +1,18 @@
+# One conventional controller-action view handler in `Mountain::ViewRegistry`.
+module Mountain::ViewEntry
+  controller_key : String
+  action_name : String
+  handler : Proc(Mountain::Context, String)
+
+  def initialize(@controller_key : String, @action_name : String,
+    @handler : Proc(Mountain::Context, String))
+  end
+
+  def matches?(controller : String, action : String) : Bool
+    @controller_key == controller && @action_name == action
+  end
+
+  def render(ctx : Mountain::Context) : String
+    @handler.call(ctx)
+  end
+end

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-TASHC="${TASHC:-$ROOT/../crystal/rubytest/build/tashc}"
+STONEC="${STONEC:-$ROOT/../stone/build/stonec}"
 cd "$ROOT"
-exec "$TASHC" spec "$@"
+exec "$STONEC" spec "$@"

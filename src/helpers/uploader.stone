@@ -1,0 +1,368 @@
+# CarrierWave-style file uploads with image variants and local storage.
+# Configure one instance per mount:
+#   uploader = Mountain::Uploader.new(root, "storage/uploads", "/uploads")
+#   uploader.mount("products/thumb")
+#   key = uploader.store_upload(part)
+#   variants = uploader.store_image(part, "products/thumb", image_options_json)
+module Mountain::Uploader
+  root : String
+
+  directory : String
+
+  public_prefix : String
+
+  mount_name : String
+
+  allowed_extensions : String
+
+  max_size_bytes : Int
+
+  strict_magic : Bool
+
+  def initialize(root : String = ".", directory : String = "storage/uploads",
+    public_prefix : String = "/uploads")
+    @root = root
+    @root = "." if @root == ""
+    @directory = directory
+    @directory = "storage/uploads" if @directory == ""
+    @directory = trim_slashes(@directory)
+    @public_prefix = public_prefix
+    @public_prefix = "/uploads" if @public_prefix == ""
+    @mount_name = ""
+    @allowed_extensions = ",jpg,jpeg,png,gif,webp,pdf,"
+    @max_size_bytes = 20 * 1024 * 1024
+    @strict_magic = true
+  end
+
+  def self.trim_slashes(s : String) : String
+    out = s
+    out = out.substring(1, out.length - 1) while out.starts_with("/")
+    out = out.substring(0, out.length - 1) while out.ends_with("/")
+    out
+  end
+
+  def trim_slashes(s : String) : String
+    Mountain::Uploader.trim_slashes(s)
+  end
+
+  # Sets the default store directory prefix used by store_upload/store_image.
+  def mount(name : String)
+    @mount_name = trim_slashes(name)
+  end
+
+  def allow_extensions(csv : String)
+    @allowed_extensions = "," + csv.downcase + ","
+  end
+
+  def max_size(bytes : Int)
+    @max_size_bytes = bytes
+  end
+
+  def validate_magic(enabled : Bool)
+    @strict_magic = enabled
+  end
+
+  def storage_root : String
+    @root + "/" + @directory
+  end
+
+  # Returns the absolute path for a stored key.
+  def path_for(key : String) : String
+    storage_root + "/" + clean_key(key)
+  end
+
+  # Returns the public URL for a stored key.
+  def url_for(key : String) : String
+    prefix = @public_prefix
+    prefix = prefix.substring(0, prefix.length - 1) while prefix.ends_with("/")
+    prefix + "/" + clean_key(key)
+  end
+
+  def clean_key(key : String) : String
+    k = Mountain::Strings.replace_all(key, "\\", "/")
+    out = ""
+    start = 0
+    i = 0
+    while i <= k.length
+      c = if i < k.length
+        k.byte_at(i)
+      else
+        47
+      end
+      if c == 47
+        p = k.substring(start, i - start)
+        if p != "" && p != "." && p != ".."
+          out = out + "/" if out != ""
+          out = out + p
+        end
+        start = i + 1
+      end
+      i = i + 1
+    end
+    out
+  end
+
+  def ext_of(filename : String) : String
+    Mountain::Uploads.ext_of(filename)
+  end
+
+  def allowed?(ext : String) : Bool
+    return false if ext == ""
+
+    @allowed_extensions.contains("," + ext + ",")
+  end
+
+  def new_key(prefix : String, ext : String) : String
+    base = prefix
+    base = @mount_name if base == ""
+    base = trim_slashes(base)
+    token = Std::Crypto.random_hex(16)
+    token = "upload" if token == ""
+    filename = token + "." + ext
+    if base == ""
+      filename
+    else
+      base + "/" + filename
+    end
+  end
+
+  def ensure_parent(path : String) : Bool
+    idx = path.length - 1
+    while idx >= 0
+      if path.byte_at(idx) == 47
+        dir = path.substring(0, idx)
+        r = Std::Fs.mkdirs(dir)
+        return r.ok?
+      end
+      idx = idx - 1
+    end
+    true
+  end
+
+  def magic_checkable?(ext : String) : Bool
+    ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "gif" || ext == "webp" || ext == "pdf"
+  end
+
+  # Validates and stores an uploaded file, returning its storage key or "".
+  def store_upload(part : Std::Http::Upload, prefix : String = "") : String
+    return "" if part.filename == "" || part.data.length == 0
+
+    return "" if part.data.length > @max_size_bytes
+
+    ext = ext_of(part.filename)
+    ext = "bin" if ext == ""
+    return "" unless allowed?(ext)
+
+    return "" if @strict_magic && magic_checkable?(ext) && !Mountain::Uploads.magic_ok(part.data, ext)
+
+    key = new_key(prefix, ext)
+    path = path_for(key)
+    return "" unless ensure_parent(path)
+
+    wr = Std::Fs.write(path, part.data)
+    return "" unless wr.ok?
+
+    key
+  end
+
+  # Stores an existing file by copying it into uploader storage.
+  def store_file(src_path : String, prefix : String = "", original_name : String = "") : String
+    return "" unless Std::Fs.exists(src_path)
+
+    source_data = Std::Fs.read(src_path)
+    return "" if source_data.length == 0 || source_data.length > @max_size_bytes
+
+    name = if original_name != ""
+      original_name
+    else
+      basename_of(src_path)
+    end
+    ext = ext_of(name)
+    ext = "bin" if ext == ""
+    return "" unless allowed?(ext)
+
+    return "" if @strict_magic && magic_checkable?(ext) && !Mountain::Uploads.magic_ok(source_data, ext)
+
+    key = new_key(prefix, ext)
+    path = path_for(key)
+    return "" unless ensure_parent(path)
+
+    wr = Std::Fs.write(path, source_data)
+    return "" unless wr.ok?
+
+    key
+  end
+
+  def basename_of(path : String) : String
+    i = path.length - 1
+    while i >= 0
+      return path.substring(i + 1, path.length - i - 1) if path.byte_at(i) == 47
+
+      i = i - 1
+    end
+    path
+  end
+
+  def exists?(key : String) : Bool
+    Std::Fs.exists(path_for(key))
+  end
+
+  def read(key : String) : String
+    Std::Fs.read(path_for(key))
+  end
+
+  def remove(key : String) : Bool
+    return false if key == ""
+
+    r = Std::Fs.remove(path_for(key))
+    r.ok?
+  end
+
+  # Processes an existing stored image into a variant key and returns result JSON.
+  # options_json accepts: resize {width,height,mode,allow_upscale}, crop
+  # {x,y,width,height} (normalized), quality (1-100), format, strip, auto_orient.
+  def process_key(src_key : String, variant_name : String, options_json : String) : String
+    src = path_for(src_key)
+    return image_error("Исходный файл не найден") unless Std::Fs.exists(src)
+
+    fmt = "webp"
+    parsed = Std::Json.parse(options_json)
+    if parsed.ok? && Std::Json.is_object(parsed.value)
+      f = Std::Json.get_str(parsed.value, "format")
+      fmt = f.downcase if f != ""
+    else
+      ext = ext_of(src_key)
+      fmt = ext if ext != ""
+    end
+    fmt = "jpg" if fmt == "jpeg"
+    fmt = "webp" if fmt == ""
+    base = strip_ext(src_key)
+    vname = safe_segment(variant_name)
+    vname = "variant" if vname == ""
+    key = base + "-" + vname + "." + fmt
+    dst = path_for(key)
+    return image_error("Не удалось создать каталог для варианта") unless ensure_parent(dst)
+
+    raw = Std::Image.process(src, dst, options_json)
+    res = Std::Json.parse(raw)
+    return raw if res.err? || !Std::Json.is_object(res.value)
+
+    obj = res.value
+    if Std::Json.get_bool(obj, "ok", false)
+      Std::Json.object_set(obj, "key", Std::Json.from_string(key))
+      Std::Json.object_set(obj, "url", Std::Json.from_string(url_for(key)))
+    end
+    Std::Json.stringify(obj)
+  end
+
+  def safe_segment(s : String) : String
+    out = ""
+    i = 0
+    while i < s.length
+      c = s.byte_at(i)
+      ok = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 45
+      out = out + (ok ? s.substring(i, 1) : "_")
+      i = i + 1
+    end
+    out
+  end
+
+  def strip_ext(key : String) : String
+    i = key.length - 1
+    while i >= 0
+      c = key.byte_at(i)
+      return key.substring(0, i) if c == 47
+
+      return key.substring(0, i) if c == 46
+
+      i = i - 1
+    end
+    key
+  end
+
+  def image_error(message : String) : String
+    obj = Std::Json.object_new
+    Std::Json.object_set(obj, "ok", Std::Json.from_bool(false))
+    Std::Json.object_set(obj, "error", Std::Json.from_string(message))
+    Std::Json.stringify(obj)
+  end
+
+  # Stores an image and builds variant uploads described by options_json:
+  # {"versions":{"thumb":{"resize":{"width":200,"height":200,"mode":"cover"},
+  # "quality":80,"format":"webp"}}}
+  # Returns a JSON descriptor with key,url,filename,content_type,size,variants.
+  def store_image(part : Std::Http::Upload, prefix : String, options_json : String) : String
+    key = store_upload(part, prefix)
+    return image_error("Недопустимый файл изображения") if key == ""
+
+    descriptor = Std::Json.object_new
+    Std::Json.object_set(descriptor, "ok", Std::Json.from_bool(true))
+    Std::Json.object_set(descriptor, "key", Std::Json.from_string(key))
+    Std::Json.object_set(descriptor, "url", Std::Json.from_string(url_for(key)))
+    Std::Json.object_set(descriptor, "filename", Std::Json.from_string(part.filename))
+    Std::Json.object_set(descriptor, "content_type",
+    Std::Json.from_string(Mountain::Uploads.mime_for_ext(ext_of(part.filename))))
+    Std::Json.object_set(descriptor, "size", Std::Json.from_int(part.data.length))
+    variants = Std::Json.object_new
+    parsed = Std::Json.parse(options_json)
+    root_crop = Std::Json.null
+    if parsed.ok? && Std::Json.is_object(parsed.value) && Std::Json.has(parsed.value, "crop")
+      candidate = Std::Json.get(parsed.value, "crop").value
+      root_crop = candidate if Std::Json.is_object(candidate)
+    end
+    if parsed.ok? && Std::Json.is_object(parsed.value) && Std::Json.has(parsed.value, "versions")
+      versions = Std::Json.get(parsed.value, "versions").value
+      if Std::Json.is_object(versions)
+        i = 0
+        while i < Std::Json.object_len(versions)
+          name = Std::Json.object_key(versions, i)
+          vopts = Std::Json.object_value(versions, i)
+          if Std::Json.is_object(vopts)
+            proc_opts = vopts
+            unless Std::Json.is_null(root_crop) || Std::Json.has(vopts, "crop")
+              merged = Std::Json.object_new
+              j = 0
+              while j < Std::Json.object_len(vopts)
+                Std::Json.object_set(merged, Std::Json.object_key(vopts, j), Std::Json.object_value(vopts, j))
+                j = j + 1
+              end
+              Std::Json.object_set(merged, "crop", root_crop)
+              proc_opts = merged
+            end
+            vres = process_key(key, name, Std::Json.stringify(proc_opts))
+            vp = Std::Json.parse(vres)
+            if vp.ok? && Std::Json.is_object(vp.value)
+              Std::Json.object_set(variants, name, vp.value)
+            else
+              Std::Json.object_set(variants, name,
+              Std::Json.from_string("error: " + vres))
+            end
+          end
+          i = i + 1
+        end
+      end
+    end
+    Std::Json.object_set(descriptor, "variants", variants)
+    Std::Json.stringify(descriptor)
+  end
+
+  # Processes all named variants from a JSON object against an existing key.
+  def process_variants(src_key : String, variants_json : String) : String
+    out = Std::Json.object_new
+    parsed = Std::Json.parse(variants_json)
+    return image_error("Некорректный JSON вариантов") unless parsed.ok? && Std::Json.is_object(parsed.value)
+
+    i = 0
+    while i < Std::Json.object_len(parsed.value)
+      name = Std::Json.object_key(parsed.value, i)
+      vopts = Std::Json.object_value(parsed.value, i)
+      if Std::Json.is_object(vopts)
+        vres = process_key(src_key, name, Std::Json.stringify(vopts))
+        vp = Std::Json.parse(vres)
+        Std::Json.object_set(out, name, vp.value) if vp.ok? && Std::Json.is_object(vp.value)
+      end
+      i = i + 1
+    end
+    Std::Json.stringify(out)
+  end
+end

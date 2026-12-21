@@ -1,0 +1,27 @@
+# An around callback registered on a Mountain model.
+module Mountain::AroundModelCallback
+  event : String
+  name : String
+  on : String
+  handler : Proc(Proc(Void), Void)
+  if_condition : Proc(Bool)
+  unless_condition : Proc(Bool)
+
+  def initialize(@event : String, @name : String = "", @on : String = "",
+    @handler : Proc(Proc(Void), Void) = proc do |nxt|
+      nxt.call
+    end,
+    @if_condition : Proc(Bool) = proc do
+      true
+    end,
+    @unless_condition : Proc(Bool) = proc do
+      false
+    end)
+  end
+
+  def enabled?(operation : String) : Bool
+    return false if @on != "" && operation != "" && !Mountain::Params.csv_has(@on, operation)
+
+    @if_condition.call && !@unless_condition.call
+  end
+end

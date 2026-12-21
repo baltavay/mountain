@@ -1,0 +1,141 @@
+# Signed session token helpers (`v1.<uid>.<issued>.<fingerprint>.<hmac>`).
+module Mountain::Session
+
+  # Hashes a value and keeps the first 32 hex characters as a fingerprint.
+  def self.fingerprint(value : String) : String
+    Std::Crypto.sha256_hex(value).substring(0, 32)
+  end
+
+  # Compares two strings without short-circuiting on byte mismatch.
+  def self.constant_time_equal(a : String, b : String) : Bool
+    return false if a.length != b.length
+
+    miss = 0
+    i = 0
+    while i < a.length
+      miss = 1 if a.byte_at(i) != b.byte_at(i)
+      i = i + 1
+    end
+    miss == 0
+  end
+
+  # Splits a dot-separated token into a JSON array of string parts.
+  def self.split_parts(s : String) : Int
+    arr = Std::Json.array_new
+    rest = s
+    guard = 0
+    while guard < 16
+      dot = rest.index_of(".")
+      if dot >= 0
+        Std::Json.array_push(arr, Std::Json.from_string(rest.substring(0, dot)))
+        rest = rest.substring(dot + 1, rest.length - dot - 1)
+      else
+        Std::Json.array_push(arr, Std::Json.from_string(rest))
+        break
+      end
+      guard = guard + 1
+    end
+    arr
+  end
+
+  # Returns true when a token part is a non-empty decimal integer.
+  def self.digits(s : String) : Bool
+    return false if s == ""
+
+    i = 0
+    while i < s.length
+      c = s.byte_at(i)
+      return false if c < 48 || c > 57
+
+      i = i + 1
+    end
+    true
+  end
+
+  # Issues a signed token for `uid` at `now` with `fingerprint`.
+  def self.issue(uid : Int, fingerprint : String, now : Int, secret : String) : String
+    msg = "v1." + Mountain::Strings.int_to_str(uid) + "." + Mountain::Strings.int_to_str(now) + "." + fingerprint
+    sig = Std::Crypto.hmac_sha256_hex(secret, msg)
+    msg + "." + sig
+  end
+
+  # Extracts the uid claim after validating token shape (no signature check).
+  def self.uid_claim(token : String) : Int
+    return 0 if token == ""
+
+    parts = Mountain::Session.split_parts(token)
+    return 0 if Std::Json.array_len(parts) != 5
+
+    p0 = Std::Json.as_string(Std::Json.array_get(parts, 0))
+    p1 = Std::Json.as_string(Std::Json.array_get(parts, 1))
+    p2 = Std::Json.as_string(Std::Json.array_get(parts, 2))
+    p3 = Std::Json.as_string(Std::Json.array_get(parts, 3))
+    p4 = Std::Json.as_string(Std::Json.array_get(parts, 4))
+    return 0 if p0 != "v1" || !Mountain::Session.digits(p1) || !Mountain::Session.digits(p2)
+
+    return 0 if p3.length != 32 || p4.length != 64
+
+    p1.to_i
+  end
+
+  # Extracts the fingerprint claim after validating token shape.
+  def self.fingerprint_claim(token : String) : String
+    return "" if token == ""
+
+    parts = Mountain::Session.split_parts(token)
+    return "" if Std::Json.array_len(parts) != 5
+
+    p0 = Std::Json.as_string(Std::Json.array_get(parts, 0))
+    p1 = Std::Json.as_string(Std::Json.array_get(parts, 1))
+    p2 = Std::Json.as_string(Std::Json.array_get(parts, 2))
+    p3 = Std::Json.as_string(Std::Json.array_get(parts, 3))
+    p4 = Std::Json.as_string(Std::Json.array_get(parts, 4))
+    return "" if p0 != "v1" || !Mountain::Session.digits(p1) || !Mountain::Session.digits(p2)
+
+    return "" if p3.length != 32 || p4.length != 64
+
+    p3
+  end
+
+  # Verifies token signature, expiry and expected fingerprint; returns uid or 0.
+  def self.verify(token : String, expected_fingerprint : String, now : Int, secret : String,
+    ttl : Int) : Int
+    return 0 if token == ""
+
+    parts = Mountain::Session.split_parts(token)
+    return 0 if Std::Json.array_len(parts) != 5
+
+    p0 = Std::Json.as_string(Std::Json.array_get(parts, 0))
+    p1 = Std::Json.as_string(Std::Json.array_get(parts, 1))
+    p2 = Std::Json.as_string(Std::Json.array_get(parts, 2))
+    p3 = Std::Json.as_string(Std::Json.array_get(parts, 3))
+    p4 = Std::Json.as_string(Std::Json.array_get(parts, 4))
+    return 0 if p0 != "v1" || !Mountain::Session.digits(p1) || !Mountain::Session.digits(p2)
+
+    return 0 if p3.length != 32 || p4.length != 64
+
+    msg = "v1." + p1 + "." + p2 + "." + p3
+    expected = Std::Crypto.hmac_sha256_hex(secret, msg)
+    return 0 unless Mountain::Session.constant_time_equal(p4, expected)
+
+    uid = p1.to_i
+    return 0 if uid <= 0
+
+    issued = p2.to_i
+    return 0 if issued > now || now - issued > ttl
+
+    return 0 unless Mountain::Session.constant_time_equal(p3, expected_fingerprint)
+
+    uid
+  end
+
+  # Builds a `Set-Cookie` header line for a session token.
+  def self.set_cookie_header(name : String, token : String, attrs : String) : String
+    "Set-Cookie: " + name + "=" + token + "; " + attrs
+  end
+
+  # Builds a `Set-Cookie` header line expiring a session cookie.
+  def self.clear_cookie_header(name : String, attrs : String) : String
+    "Set-Cookie: " + name + "=; " + attrs + "; Max-Age=0"
+  end
+end

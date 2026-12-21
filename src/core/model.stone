@@ -1,0 +1,272 @@
+require "std/buf"
+require "std/sqlite"
+
+# Fieldless active-model style SQL table gateway.
+# A model module defines `db : Int`, `table : String`, and
+# `initialize(@db : Int)`/`@table = "..."`, then includes this module for
+# query, row lookup, count, and mutation helpers.
+module Mountain::Model
+  include Mountain::ModelCallbacks
+
+  # SQLite connection handle.
+  db : Int
+
+  # Backing table name.
+  table : String
+
+  # Quotes a string literal for SQLite.
+  def quote(s : String) : String
+    Std::Sqlite.quote(s)
+  end
+
+  # Formats an integer as a SQL literal.
+  def int_sql(n : Int) : String
+    b = Std::Buf.new
+    Std::Buf.append_int(b, n)
+    Std::Buf.to_string(b)
+  end
+
+  # Runs a SELECT and returns the result handle, panicking on error.
+  def query(sql : String) : Int
+    r = Std::Sqlite.query(@db, sql)
+    panic("sqlite: " + r.error) unless r.ok?
+
+    r.value
+  end
+
+  # Runs a statement and returns true on success.
+  def execute(sql : String) : Bool
+    r = Std::Sqlite.exec(@db, sql)
+    r.ok?
+  end
+
+  # Returns the first column of the first row, or an empty string.
+  def scalar(sql : String) : String
+    r = query(sql)
+    return "" if Std::Sqlite.rows(r) <= 0
+
+    return "" if Std::Sqlite.is_null(r, 0, 0)
+
+    Std::Sqlite.get(r, 0, 0)
+  end
+
+  # Returns the first column of the first row as an integer (0 when absent).
+  def scalar_int(sql : String) : Int
+    r = query(sql)
+    return 0 if Std::Sqlite.rows(r) <= 0
+
+    Std::Sqlite.get_int(r, 0, 0)
+  end
+
+  # Runs a query and returns its result handle.
+  def rows(sql : String) : Int
+    query(sql)
+  end
+
+  # Selects every row ordered by `order`.
+  def all(order : String = "id asc") : Int
+    sql = "select * from " + @table
+    sql = sql + " order by " + order if order != ""
+    query(sql)
+  end
+
+  # Finds one row by primary key, returning a result handle.
+  def find_row(id : Int) : Int
+    query("select * from " + @table + " where id = " + int_sql(id) + " limit 1")
+  end
+
+  # Rails-style find by primary key.
+  def find(id : Int) : Int
+    find_row(id)
+  end
+
+  # Returns the first row ordered by `order`.
+  def first(order : String = "id asc") : Int
+    where("1 = 1", order, 1)
+  end
+
+  # Returns the last row ordered by `order`.
+  def last(order : String = "id asc") : Int
+    where("1 = 1", order + " desc", 1)
+  end
+
+  # Rails-style conditional query returning a result handle.
+  def where(conditions : String, order : String = "id asc", limit : Int = 0) : Int
+    sql = "select * from " + @table
+    sql = sql + " where " + conditions if conditions.strip != ""
+    sql = sql + " order by " + order if order.strip != ""
+    sql = sql + " limit " + int_sql(limit) if limit > 0
+    query(sql)
+  end
+
+  # Finds the first row matching `column = value`.
+  def find_by(column : String, value : String) : Int
+    where(column + " = " + quote(value), "id asc", 1)
+  end
+
+  # Finds the first row matching an integer column.
+  def find_by_int(column : String, value : Int) : Int
+    where(column + " = " + int_sql(value), "id asc", 1)
+  end
+
+  # Counts rows satisfying `conditions`.
+  def count_where(conditions : String) : Int
+    scalar_int("select count(*) from " + @table + " where " + conditions)
+  end
+
+  # Returns true when at least one row satisfies `conditions`.
+  def exists_where(conditions : String) : Bool
+    count_where(conditions) > 0
+  end
+
+  # Returns one column from matching rows.
+  def pluck(column : String, conditions : String = "", order : String = "") : Array(String)
+    sql = "select " + column + " from " + @table
+    sql = sql + " where " + conditions if conditions.strip != ""
+    sql = sql + " order by " + order if order.strip != ""
+    r = query(sql)
+    out : Array(String) = Array(String).new
+    rows = result_rows(r)
+    i = 0
+    while i < rows
+      out.push(result_get(r, i, 0))
+      i = i + 1
+    end
+    out
+  end
+
+  # Returns true when a row with primary key `id` exists.
+  def exists(id : Int) : Bool
+    scalar_int("select count(*) from " + @table + " where id = " + int_sql(id)) > 0
+  end
+
+  # Counts all rows in the table.
+  def count : Int
+    scalar_int("select count(*) from " + @table)
+  end
+
+  # Deletes one row by primary key.
+  def delete_row(id : Int) : Bool
+    execute("delete from " + @table + " where id = " + int_sql(id))
+  end
+
+  # Rails-style destroy by primary key.
+  def destroy(id : Int) : Bool
+    delete_row(id)
+  end
+
+  # Inserts using a column/value SQL fragment pair (values must already be
+  # quoted or numeric). Returns true when the statement succeeds.
+  def insert_row(columns : String, values : String) : Bool
+    execute("insert into " + @table + " (" + columns + ") values (" + values + ")")
+  end
+
+  # Updates using a `col = quoted` fragment pair.
+  def update_row(id : Int, assignments : String) : Bool
+    execute("update " + @table + " set " + assignments + " where id = " + int_sql(id))
+  end
+
+  # Rails-style update alias.
+  def update(id : Int, assignments : String) : Bool
+    update_row(id, assignments)
+  end
+
+  # Returns all rows matching every attribute in `attrs`.
+  def where_attributes(attrs : Hash(String, String), order : String = "id asc", limit : Int = 0) : Int
+    conditions = ""
+    attrs.each do |column, value|
+      conditions = conditions + " and " unless conditions == ""
+      conditions = conditions + column + " = " + quote(value)
+    end
+    where(conditions, order, limit)
+  end
+
+  # Inserts one row from `attrs`, returning the new primary key (0 on error).
+  def insert_attributes(attrs : Hash(String, String)) : Int
+    columns = ""
+    values = ""
+    attrs.each do |column, value|
+      columns = columns + ", " unless columns == ""
+      values = values + ", " unless values == ""
+      columns = columns + column
+      values = values + quote(value)
+    end
+    return 0 if columns == ""
+
+    return 0 unless insert_row(columns, values)
+
+    scalar_int("select last_insert_rowid()")
+  end
+
+  # Updates one row from `attrs`, returning true on success.
+  def update_attributes(id : Int, attrs : Hash(String, String)) : Bool
+    assignments = ""
+    attrs.each do |column, value|
+      assignments = assignments + ", " unless assignments == ""
+      assignments = assignments + column + " = " + quote(value)
+    end
+    return false if assignments == ""
+
+    update_row(id, assignments)
+  end
+
+  # Runs validation and callbacks, then inserts `attrs`.
+  def create_attributes(attrs : Hash(String, String)) : Int
+    ok = run_model_validation_callbacks(proc do
+      validate
+    end)
+    return 0 unless ok
+
+    @model_cb_int_result = 0
+    ok = run_model_save_callbacks("create", proc do
+      @model_cb_int_result = insert_attributes(attrs)
+      @model_cb_int_result > 0
+    end)
+    return @model_cb_int_result if ok
+
+    0
+  end
+
+  # Runs validation and callbacks, then updates row `id` with `attrs`.
+  def update_attributes_with_callbacks(id : Int, attrs : Hash(String, String)) : Bool
+    ok = run_model_validation_callbacks(proc do
+      validate
+    end)
+    return false unless ok
+
+    run_model_save_callbacks("update", proc do
+      update_attributes(id, attrs)
+    end)
+  end
+
+  # Runs destroy callbacks, then deletes row `id`.
+  def destroy_record(id : Int) : Bool
+    run_model_destroy_callbacks(proc do
+      destroy(id)
+    end)
+  end
+
+  # Overridable validation hook used by `create_attributes`.
+  def validate : Bool
+    true
+  end
+
+  # Returns the number of rows in a result handle.
+  def result_rows(res : Int) : Int
+    Std::Sqlite.rows(res)
+  end
+
+  # Returns a nullable result cell as a string (`""` for NULL).
+  def result_get(res : Int, row : Int, col : Int) : String
+    if Std::Sqlite.is_null(res, row, col)
+      ""
+    else
+      Std::Sqlite.get(res, row, col)
+    end
+  end
+
+  # Returns a result cell as an integer.
+  def result_int(res : Int, row : Int, col : Int) : Int
+    Std::Sqlite.get_int(res, row, col)
+  end
+end

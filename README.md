@@ -1,12 +1,12 @@
 # Mountain
 
-Mountain is a web framework for the Tash language. It provides a Rails-like
-MVC stack over `Std::Http` and the Tash standard library: routing, scoped
+Mountain is a web framework for the stone language. It provides a Rails-like
+MVC stack over `Std::Http` and the stone standard library: routing, scoped
 middleware, controllers, views, models, request context, page caching, signed
 session cookies, HTML/JSON helpers, upload validation, flash messages and
 response helpers.
 
-Mountain is distributed as a Tash chip.
+Mountain is distributed as a stone chip.
 
 ## Usage
 
@@ -23,7 +23,7 @@ dependencies:
 
 Install it with `chips install`, then load it from the application manifest:
 
-```tash
+```stone
 require "mountain"
 
 module App::Main
@@ -70,7 +70,7 @@ App::Main.new.start
   (`h.h1 "Hello"`), void elements (`h.img src: ..., alt: ...`), and helpers
   (`h.text`, `h.raw`, `h.doctype`, `h.tag`, `h.text_tag`, `h.void_tag`). The
   standalone form `Mountain::HTML.render do |h| ... end` returns the markup string.
-  ```tash
+  ```stone
   module ProfileView
     include Mountain::View
 
@@ -96,7 +96,7 @@ App::Main.new.start
   end
   ```
 - `Mountain::HTML::Partial` + `Builder#partial` provide reusable partials:
-  ```tash
+  ```stone
   module BadgePartial
     include Mountain::HTML::Partial
 
@@ -116,7 +116,7 @@ App::Main.new.start
   application shell instead of repeating the HTML5 document per view. Views
   return `fragment do |h| ... end`; configure the layout before registering
   view routes:
-  ```tash
+  ```stone
   module ApplicationLayout
     include Mountain::View
     include Mountain::Layout
@@ -175,7 +175,7 @@ App::Main.new.start
   (`/items.json`), `?format=json`, then `Accept`; default is HTML.
 - `Mountain::Responder` + `Controller#respond_to` provide Rails-style format
   branches:
-  ```tash
+  ```stone
   def show : String
     respond_to do |fmt|
       fmt.on(:html) do
@@ -200,8 +200,8 @@ App::Main.new.start
   an explicit format and symbolic status.
 - Custom formats are chips. A chip implements `Mountain::Format` and registers
   itself on the app:
-  ```tash
-  # chips/my_pdf/src/my_pdf.tash
+  ```stone
+  # chips/my_pdf/src/my_pdf.stone
   require "mountain"
 
   module MyPdfFormat
@@ -236,7 +236,7 @@ App::Main.new.start
   end
   ```
   Application wiring:
-  ```tash
+  ```stone
   require "mountain"
   require "my_pdf"
 
@@ -258,7 +258,7 @@ App::Main.new.start
 - `Mountain::Params`, `Mountain::MethodOverride` — request parsing and
   `_method` form overrides.
 - `Mountain::PageCache` — optional in-process page cache middleware.
-- `Mountain::Environment` — active environment from `MOUNTAIN_ENV`, `TASH_ENV`,
+- `Mountain::Environment` — active environment from `MOUNTAIN_ENV`, `STONE_ENV`,
   or `RAILS_ENV` (default `development`) with `production?`, `development?`,
   `test?`, and `is?(name)`.
 - `Mountain::Config` — JSON configuration loaded from `config/settings.json`,
@@ -272,7 +272,7 @@ App::Main.new.start
   `dig("service.token")`, `get`, `get_int`, `get_bool`, `secret_key_base`,
   `save_json`, and static `encrypt`/`decrypt` helpers.
 - `Mountain::DatabaseConfig` — environment-aware database settings from
-  `config/database.json` (primary or named connections; `TASH_DB` and
+  `config/database.json` (primary or named connections; `STONE_DB` and
   `DATABASE_URL=sqlite3:path` overrides), with `open`/`open_named` returning
   `Result(Int, String)`.
 - `Mountain::I18n` + `Mountain::I18nMiddleware` — locale files under
@@ -302,13 +302,13 @@ can be mounted on the HTTP server without handler closures capturing locals.
 
 ## Tests
 
-Mountain's suite is written with the Tash spec framework:
+Mountain's suite is written with the stone spec framework:
 
 ```sh
-./test.sh                 # runs all spec/**/*_spec.tash via `tashc spec`
+./test.sh                 # runs all spec/**/*_spec.stone via `stonec spec`
 ./test.sh --release       # compile the spec binary with --release
 ./test.sh -e page-cache   # filter examples
 ```
 
-`test.sh` delegates to the sibling Tash compiler (`../crystal/rubytest/build/tashc`
-by default, override with `TASHC=`).
+`test.sh` delegates to the sibling stone compiler (`../stone/build/stonec`
+by default, override with `STONEC=`).

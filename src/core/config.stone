@@ -1,0 +1,239 @@
+# Application configuration loaded from JSON files with environment overrides.
+# Load order (later files win):
+#   config/settings.json
+#   config/environments/<env>.json
+#   config/mountain.json
+# Values are also overridable with `MOUNTAIN_<UPPER_KEY>` environment variables
+# where dots and dashes become underscores (for example
+# `MOUNTAIN_SMTP_HOST` or `MOUNTAIN_DATABASE_PATH`).
+module Mountain::Config
+  # Project root directory.
+  root : String
+
+  # Active environment name.
+  environment : String
+
+  # Merged JSON object handle.
+  data : Int
+
+  # Files successfully loaded.
+  files : Array(String)
+
+  # Last parse/load error (empty when none).
+  last_error : String
+
+  def initialize(root : String = ".", environment : String = "")
+    @root = root
+    @root = "." if @root == ""
+    @environment = environment
+    @environment = Mountain::Environment.name if @environment == ""
+    @data = Std::Json.object_new
+    @files = []
+    @last_error = ""
+    load_defaults
+  end
+
+  # Merges a JSON object file into this configuration when the file exists.
+  def load_file(path : String) : Bool
+    return false unless Std::Fs.exists(path)
+
+    raw = Std::Fs.read(path)
+    return false if raw.strip == ""
+
+    parsed = Std::Json.parse(raw)
+    if parsed.err?
+      @last_error = path + ": " + parsed.error
+      return false
+    end
+    unless Std::Json.is_object(parsed.value)
+      @last_error = path + ": top-level value must be an object"
+      return false
+    end
+    @data = Std::Json.merge(@data, parsed.value)
+    @files.push(path)
+    true
+  end
+
+  # Loads the standard config files for the active environment.
+  def load_defaults
+    load_file(@root + "/config/settings.json")
+    load_file(@root + "/config/environments/" + @environment + ".json")
+    load_file(@root + "/config/mountain.json")
+  end
+
+  # Re-reads all configured files into a fresh object.
+  def reload : Bool
+    @data = Std::Json.object_new
+    @files = []
+    @last_error = ""
+    load_defaults
+    @last_error == ""
+  end
+
+  # Uppercases a config key and normalizes separators for env overrides.
+  def self.env_key(key : String) : String
+    res = ""
+    i = 0
+    while i < key.length
+      c = key.byte_at(i)
+      if c >= 97 && c <= 122
+        res = res + Mountain::Config.byte_str(c - 32)
+      elsif c == 46 || c == 45
+        res = res + "_"
+      else
+        res = res + key.substring(i, 1)
+      end
+      i = i + 1
+    end
+    "MOUNTAIN_" + res
+  end
+
+  # Converts one ASCII byte into a single-byte string.
+  def self.byte_str(code : Int) : String
+    alphabet = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+    if code >= 32 && code <= 126
+      alphabet.substring(code - 32, 1)
+    else
+      ""
+    end
+  end
+
+  # Splits a dotted key into segments.
+  def self.key_parts(key : String) : Array(String)
+    out = Array(String).new(0, "")
+    rest = key
+    guard = 0
+    while rest != "" && guard < 32
+      dot = rest.index_of(".")
+      if dot >= 0
+        out.push(rest.substring(0, dot)) if dot > 0
+        rest = rest.substring(dot + 1, rest.length - dot - 1)
+      else
+        out.push(rest)
+        rest = ""
+      end
+      guard = guard + 1
+    end
+    out
+  end
+
+  # Looks up a dotted key in `obj`.
+  def self.lookup_in(obj : Int, key : String) : Option(Int)
+    parts = Mountain::Config.key_parts(key)
+    cur = obj
+    i = 0
+    while i < parts.length
+      return None unless Std::Json.is_object(cur)
+
+      seg = parts[i]
+      return None unless Std::Json.has(cur, seg)
+
+      opt = Std::Json.get(cur, seg)
+      return None unless opt.some?
+
+      cur = opt.value
+      i = i + 1
+    end
+    Some(cur)
+  end
+
+  # Looks up a dotted key in the merged JSON object.
+  def lookup(key : String) : Option(Int)
+    Mountain::Config.lookup_in(@data, key)
+  end
+
+  # Returns a configured string value, checking environment overrides first.
+  def get(key : String, fallback : String = "") : String
+    env_name = Mountain::Config.env_key(key)
+    ev = Std::Env.get(env_name)
+    return ev if ev != ""
+
+    opt = lookup(key)
+    if opt.some?
+      v = opt.value
+      return Std::Json.as_string(v) if Std::Json.is_string(v)
+
+      return " #{Std::Json.as_int(v)}".strip if Std::Json.is_int(v)
+
+      return "#{Std::Json.as_float(v)}" if Std::Json.is_float(v)
+
+      return Std::Json.as_bool(v) ? "true" : "false" if Std::Json.is_bool(v)
+    end
+    fallback
+  end
+
+  def get_int(key : String, fallback : Int = 0) : Int
+    raw = get(key, "")
+    return fallback if raw == ""
+
+    # Reject clearly non-numeric strings rather than silently returning 0.
+    i = 0
+    ok = raw.length > 0
+    i = 1 if ok && (raw.byte_at(0) == 45 || raw.byte_at(0) == 43)
+    ok = false if i >= raw.length
+    j = i
+    while j < raw.length
+      c = raw.byte_at(j)
+      if c < 48 || c > 57
+        ok = false
+        break
+      end
+      j = j + 1
+    end
+    return fallback unless ok
+
+    raw.to_i
+  end
+
+  def get_bool(key : String, fallback : Bool = false) : Bool
+    raw = get(key, "").downcase
+    return true if raw == "true" || raw == "1" || raw == "yes" || raw == "on"
+
+    return false if raw == "false" || raw == "0" || raw == "no" || raw == "off"
+
+    fallback
+  end
+
+  def has?(key : String) : Bool
+    return true if Std::Env.get(Mountain::Config.env_key(key)) != ""
+
+    lookup(key).some?
+  end
+
+  # Returns a nested object handle, or a fresh empty JSON object.
+  def section(key : String) : Int
+    opt = lookup(key)
+    return opt.value if opt.some? && Std::Json.is_object(opt.value)
+
+    Std::Json.object_new
+  end
+
+  def set(key : String, value : String) : Void
+    parts = Mountain::Config.key_parts(key)
+    return if parts.length == 0
+
+    cur = @data
+    i = 0
+    while i < parts.length - 1
+      seg = parts[i]
+      nxt = Std::Json.object_new
+      present = Std::Json.has(cur, seg)
+      valid = false
+      if present
+        existing = Std::Json.get(cur, seg).value
+        if Std::Json.is_object(existing)
+          nxt = existing
+          valid = true
+        end
+      end
+      Std::Json.object_set(cur, seg, nxt) unless valid
+      cur = nxt
+      i = i + 1
+    end
+    Std::Json.object_set(cur, parts[parts.length - 1], Std::Json.from_string(value))
+  end
+
+  def to_json : String
+    Std::Json.stringify(@data)
+  end
+end

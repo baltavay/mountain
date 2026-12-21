@@ -1,0 +1,28 @@
+# A before/after callback registered on a Mountain model.
+module Mountain::ModelCallback
+  event : String
+  kind : String
+  name : String
+  on : String
+  handler : Proc(Void)
+  if_condition : Proc(Bool)
+  unless_condition : Proc(Bool)
+
+  def initialize(@event : String, @kind : String, @name : String = "",
+    @on : String = "",
+    @handler : Proc(Void) = proc do
+    end,
+    @if_condition : Proc(Bool) = proc do
+      true
+    end,
+    @unless_condition : Proc(Bool) = proc do
+      false
+    end)
+  end
+
+  def enabled?(operation : String) : Bool
+    return false if @on != "" && operation != "" && !Mountain::Params.csv_has(@on, operation)
+
+    @if_condition.call && !@unless_condition.call
+  end
+end

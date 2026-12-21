@@ -1,0 +1,100 @@
+require "std/http"
+
+# Request parameter bag exposed as `params` in Mountain controllers.
+module Mountain::ActionParams
+  # Request context this parameter bag reads from.
+  ctx : Mountain::Context
+
+  def initialize(@ctx : Mountain::Context)
+  end
+
+  # Returns a path, query, or form parameter.
+  def get(name : String) : String
+    @ctx.param(name)
+  end
+
+  # Returns a nested strong-parameter group for `key`.
+  def require(key : String) : Mountain::ParameterGroup
+    Mountain::ParameterGroup.new(self, key)
+  end
+
+  # Permits only the listed top-level names.
+  def permit(names : Array(String)) : Hash(String, String)
+    out : Hash(String, String) = {}
+    names.each do |name|
+      out[name] = @ctx.param(name) if @ctx.has_param(name)
+    end
+    out
+  end
+
+  # Returns a parameter from a parsed body, including multipart text fields.
+  def value(name : String) : String
+    Std::Http::Form.value(@ctx.body, @ctx.content_type, name)
+  end
+
+  # Returns true when any parameter source contains `name`.
+  def has?(name : String) : Bool
+    @ctx.has_param(name)
+  end
+
+  # Returns true when the parsed body contains `name`.
+  def has_value?(name : String) : Bool
+    Std::Http::Form.has_value?(@ctx.body, @ctx.content_type, name)
+  end
+
+  # Returns every value for a repeated body parameter.
+  def all(name : String) : Array(String)
+    Std::Http::Form.all_values(@ctx.body, @ctx.content_type, name)
+  end
+
+  # Returns true for a checked checkbox-like body parameter.
+  def on?(name : String) : Bool
+    Std::Http::Form.on?(@ctx.body, name)
+  end
+
+  # Returns an integer parameter, or `fallback` when blank.
+  def int(name : String, fallback : Int = 0) : Int
+    raw = get(name).strip
+    return fallback if raw == ""
+
+    raw.to_i
+  end
+
+  # Returns an integer body parameter, or `fallback` when blank.
+  def value_int(name : String, fallback : Int = 0) : Int
+    raw = value(name).strip
+    return fallback if raw == ""
+
+    raw.to_i
+  end
+
+  # Returns the numeric `id` path parameter.
+  def id : Int
+    @ctx.id
+  end
+
+  # Returns a path parameter.
+  def path(name : String) : String
+    @ctx.path_param(name)
+  end
+
+  # Returns a query parameter.
+  def query(name : String) : String
+    @ctx.query_param(name)
+  end
+
+  # Returns a form parameter.
+  def form(name : String) : String
+    @ctx.form_param(name)
+  end
+
+  # Returns the raw request body.
+  def body : String
+    @ctx.body
+  end
+
+  # Returns the request content type.
+  def content_type : String
+    @ctx.content_type
+  end
+end

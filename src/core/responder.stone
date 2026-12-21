@@ -1,0 +1,52 @@
+# Rails-style `respond_to` helper passed to controller action blocks.
+# Branches are keyed by format symbol; unmatched requests finish as 406.
+module Mountain::Responder
+  context : Mountain::Context
+
+  request_format : Mountain::Format
+
+  handled : Bool
+
+  def initialize(@context : Mountain::Context, @request_format : Mountain::Format)
+    @handled = false
+  end
+
+  # Returns the negotiated request format.
+  def format : Mountain::Format
+    @request_format
+  end
+
+  # Executes the block when the request format matches `fmt_symbol`.
+  def on(fmt_symbol : Symbol) : String
+    return "" if @handled
+
+    if @context.format_known && @request_format.symbol == fmt_symbol
+      @handled = true
+      body = yield
+      @context.write_format_body(@request_format, body)
+    end
+    ""
+  end
+
+  # Executes the block for any known or unknown request format.
+  def any : String
+    return "" if @handled
+
+    @handled = true
+    body = yield
+    @context.write_format_body(@request_format, body)
+    ""
+  end
+
+  # Writes 406 when no format branch handled the request.
+  def finish : String
+    return "" if @handled
+
+    if @context.response.body == "" && @context.response.status == 200
+      @context.response.status = 406
+      @context.response.content_type = "text/plain; charset=utf-8"
+      @context.response.body = "Not Acceptable"
+    end
+    ""
+  end
+end

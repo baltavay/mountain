@@ -1,0 +1,463 @@
+# Rails-style model lifecycle callbacks: validations, save, create, update,
+# destroy, commit/rollback, around callbacks, conditions, and skip helpers.
+module Mountain::ModelCallbacks
+  model_cb_list : Array(Mountain::ModelCallback) = []
+  model_around_list : Array(Mountain::AroundModelCallback) = []
+  model_skip_list : Array(Mountain::ModelCallbackSkip) = []
+  model_cb_ready : Bool = false
+  model_cb_halted : Bool = false
+  model_cb_success : Bool = false
+  model_cb_int_result : Int = 0
+
+  # Override to register callbacks for this model.
+  def configure_model_callbacks
+  end
+
+  def ensure_model_callbacks
+    return if @model_cb_ready
+
+    @model_cb_ready = true
+    configure_model_callbacks
+  end
+
+  def halt_callbacks
+    @model_cb_halted = true
+  end
+
+  def callbacks_halted? : Bool
+    @model_cb_halted
+  end
+
+  def reset_callbacks_halted
+    @model_cb_halted = false
+  end
+
+  def set_callback_int_result(value : Int)
+    @model_cb_int_result = value
+  end
+
+  def callback_int_result : Int
+    @model_cb_int_result
+  end
+
+  def model_skip_callback(kind : String, event : String, name : String,
+    on : String = "")
+    ensure_model_callbacks
+    @model_skip_list.push(Mountain::ModelCallbackSkip.new(event, kind, name, on))
+  end
+
+  def skip_callback(kind : String, event : String, name : String,
+    on : String = "")
+    model_skip_callback(kind, event, name, on)
+  end
+
+  def skip_before_callback(event : String, name : String, on : String = "")
+    model_skip_callback("before", event, name, on)
+  end
+
+  def skip_after_callback(event : String, name : String, on : String = "")
+    model_skip_callback("after", event, name, on)
+  end
+
+  def skip_around_callback(event : String, name : String, on : String = "")
+    model_skip_callback("around", event, name, on)
+  end
+
+  def skip_before_save(name : String, on : String = "")
+    skip_before_callback("save", name, on)
+  end
+
+  def skip_after_save(name : String, on : String = "")
+    skip_after_callback("save", name, on)
+  end
+
+  def skip_around_save(name : String, on : String = "")
+    skip_around_callback("save", name, on)
+  end
+
+  def skip_before_create(name : String, on : String = "")
+    skip_before_callback("create", name, on)
+  end
+
+  def skip_after_create(name : String, on : String = "")
+    skip_after_callback("create", name, on)
+  end
+
+  def skip_around_create(name : String, on : String = "")
+    skip_around_callback("create", name, on)
+  end
+
+  def skip_before_update(name : String, on : String = "")
+    skip_before_callback("update", name, on)
+  end
+
+  def skip_after_update(name : String, on : String = "")
+    skip_after_callback("update", name, on)
+  end
+
+  def skip_around_update(name : String, on : String = "")
+    skip_around_callback("update", name, on)
+  end
+
+  def skip_before_destroy(name : String, on : String = "")
+    skip_before_callback("destroy", name, on)
+  end
+
+  def skip_after_destroy(name : String, on : String = "")
+    skip_after_callback("destroy", name, on)
+  end
+
+  def skip_around_destroy(name : String, on : String = "")
+    skip_around_callback("destroy", name, on)
+  end
+
+  def skip_before_validation(name : String, on : String = "")
+    skip_before_callback("validation", name, on)
+  end
+
+  def skip_after_validation(name : String, on : String = "")
+    skip_after_callback("validation", name, on)
+  end
+
+  def skip_after_commit(name : String, on : String = "")
+    skip_after_callback("commit", name, on)
+  end
+
+  def skip_after_rollback(name : String, on : String = "")
+    skip_after_callback("rollback", name, on)
+  end
+
+  def register_model_callback(event : String, kind : String, name : String,
+    on : String, prepend : Bool,
+    if_condition : Proc(Bool), unless_condition : Proc(Bool),
+    handler : Proc(Void))
+    ensure_model_callbacks
+    cb = Mountain::ModelCallback.new(event, kind, name, on, handler, if_condition, unless_condition)
+    if prepend
+      out : Array(Mountain::ModelCallback) = []
+      out.push(cb)
+      @model_cb_list.each do |old|
+        out.push(old)
+      end
+      @model_cb_list = out
+    else
+      @model_cb_list.push(cb)
+    end
+  end
+
+  def register_around_model_callback(event : String, name : String,
+    on : String, prepend : Bool,
+    if_condition : Proc(Bool), unless_condition : Proc(Bool),
+    handler : Proc(Proc(Void), Void))
+    ensure_model_callbacks
+    cb = Mountain::AroundModelCallback.new(event, name, on, handler, if_condition, unless_condition)
+    if prepend
+      out : Array(Mountain::AroundModelCallback) = []
+      out.push(cb)
+      @model_around_list.each do |old|
+        out.push(old)
+      end
+      @model_around_list = out
+    else
+      @model_around_list.push(cb)
+    end
+  end
+
+  def before_validation(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("validation", "before", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_validation(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("validation", "after", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def before_save(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("save", "before", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_save(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("save", "after", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def around_save(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Proc(Void), Void) = proc do |nxt|
+      nxt.call
+    end)
+    register_around_model_callback("save", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def before_create(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("create", "before", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_create(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("create", "after", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def around_create(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Proc(Void), Void) = proc do |nxt|
+      nxt.call
+    end)
+    register_around_model_callback("create", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def before_update(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("update", "before", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_update(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("update", "after", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def around_update(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Proc(Void), Void) = proc do |nxt|
+      nxt.call
+    end)
+    register_around_model_callback("update", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def before_destroy(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("destroy", "before", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_destroy(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("destroy", "after", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def around_destroy(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Proc(Void), Void) = proc do |nxt|
+      nxt.call
+    end)
+    register_around_model_callback("destroy", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_commit(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("commit", "after", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_rollback(name : String = "", on : String = "",
+    prepend : Bool = false, if_condition : Proc(Bool) = proc do
+      true
+    end, unless_condition : Proc(Bool) = proc do
+      false
+    end, handler : Proc(Void) = proc do
+    end)
+    register_model_callback("rollback", "after", name, on, prepend, if_condition, unless_condition, handler)
+  end
+
+  def model_callback_skipped?(kind : String, event : String, name : String,
+    operation : String) : Bool
+    @model_skip_list.each do |skip|
+      return true if skip.matches?(kind, event, name, operation)
+    end
+    false
+  end
+
+  def run_model_before(event_name : String, operation : String = "") : Bool
+    @model_cb_list.each do |cb|
+      next unless cb.kind == "before" && cb.event == event_name
+
+      next if model_callback_skipped?("before", event_name, cb.name, operation)
+
+      next unless cb.enabled?(operation)
+
+      cb.handler.call
+      return false if @model_cb_halted
+    end
+    true
+  end
+
+  def run_model_after(event_name : String, operation : String = "")
+    i = @model_cb_list.length - 1
+    while i >= 0
+      cb = @model_cb_list[i]
+      if cb.kind == "after" && cb.event == event_name && !model_callback_skipped?("after", event_name, cb.name, operation) && cb.enabled?(operation)
+        cb.handler.call
+        return if @model_cb_halted
+      end
+      i = i - 1
+    end
+  end
+
+  def wrap_model_around(event_name : String, body : Proc(Void), operation : String = "") : Proc(Void)
+    fn = body
+    i = @model_around_list.length - 1
+    while i >= 0
+      cb = @model_around_list[i]
+      inner = fn
+      if cb.event == event_name && !model_callback_skipped?("around", event_name, cb.name, operation) && cb.enabled?(operation)
+        fn = proc do
+          cb.handler.call(inner)
+        end
+      end
+      i = i - 1
+    end
+    fn
+  end
+
+  # Runs before_validation, the validation block, and after_validation.
+  def run_model_validation_callbacks(valid_proc : Proc(Bool)) : Bool
+    ensure_model_callbacks
+    reset_callbacks_halted
+    return false unless run_model_before("validation")
+
+    ok = valid_proc.call
+    run_model_after("validation") unless @model_cb_halted
+    ok && !@model_cb_halted
+  end
+
+  # Runs validation and create callbacks around `body`. `body` returns success.
+  def perform_create(body : Proc(Bool),
+    valid_proc : Proc(Bool) = proc do
+      true
+    end) : Bool
+    return false unless run_model_validation_callbacks(valid_proc)
+
+    run_model_save_callbacks("create", body)
+  end
+
+  # Runs validation and update callbacks around `body`. `body` returns success.
+  def perform_update(body : Proc(Bool),
+    valid_proc : Proc(Bool) = proc do
+      true
+    end) : Bool
+    return false unless run_model_validation_callbacks(valid_proc)
+
+    run_model_save_callbacks("update", body)
+  end
+
+  # Runs destroy callbacks around `body`. `body` returns success.
+  def perform_destroy(body : Proc(Bool)) : Bool
+    run_model_destroy_callbacks(body)
+  end
+
+  # Runs save/create/update callbacks around `body`. `body` returns success.
+  def run_model_save_callbacks(operation : String, body : Proc(Bool)) : Bool
+    ensure_model_callbacks
+    reset_callbacks_halted
+    return false unless run_model_before("save")
+
+    return false unless run_model_before(operation)
+
+    @model_cb_success = false
+    action : Proc(Void) = proc do
+      @model_cb_success = body.call
+    end
+    fn = wrap_model_around(operation, action, operation)
+    fn = wrap_model_around("save", fn, operation)
+    fn.call
+    if @model_cb_success && !@model_cb_halted
+      run_model_after(operation, operation)
+      run_model_after("save", operation)
+      run_model_after("commit", operation)
+      true
+    else
+      run_model_after("rollback", operation) unless @model_cb_halted
+      false
+    end
+  end
+
+  # Runs destroy callbacks around `body`. `body` returns success.
+  def run_model_destroy_callbacks(body : Proc(Bool)) : Bool
+    ensure_model_callbacks
+    reset_callbacks_halted
+    return false unless run_model_before("destroy")
+
+    @model_cb_success = false
+    action : Proc(Void) = proc do
+      @model_cb_success = body.call
+    end
+    fn = wrap_model_around("destroy", action, "destroy")
+    fn.call
+    if @model_cb_success && !@model_cb_halted
+      run_model_after("destroy", "destroy")
+      run_model_after("commit", "destroy")
+      true
+    else
+      run_model_after("rollback", "destroy") unless @model_cb_halted
+      false
+    end
+  end
+end

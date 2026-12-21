@@ -1,0 +1,24 @@
+# Shared request-context accessor for controller and view mixins.
+module Mountain::ContextAccessor
+
+  def context : Mountain::Context
+    @ctx
+  end
+
+  # Returns the request parameter bag (path, query, then form).
+  def params : Mountain::ActionParams
+    Mountain::ActionParams.new(@ctx)
+  end
+
+  # Returns a request-scoped attribute (for example `page_title`).
+  def context_attr(name : String) : String
+    @ctx.attr(name)
+  end
+
+  # Stores a request-scoped attribute and returns an empty string so it can be
+  # called before a view's fragment expression.
+  def set_context_attr(name : String, value : String) : String
+    @ctx.set_attr(name, value)
+    ""
+  end
+end

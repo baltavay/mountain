@@ -1,0 +1,28 @@
+# Versioned fragment cache for rendered view snippets.
+module Mountain::FragmentCache
+
+  # Returns the cache key for `key` at `version`.
+  def self.key(key : String, version : String = "") : String
+    if version == ""
+      "frag|" + key
+    else
+      "frag|" + key + "|" + version
+    end
+  end
+
+  # Returns the cached HTML for `key`, rendering and storing it on a miss.
+  def self.fetch(key : String, version : String = "") : String
+    full = Mountain::FragmentCache.key(key, version)
+    cached = Std::Cache.get(full)
+    return cached if cached != ""
+
+    rendered = yield
+    Std::Cache.set(full, rendered) if rendered != ""
+    rendered
+  end
+
+  # Removes every cached fragment whose key starts with `prefix`.
+  def self.clear(prefix : String)
+    Std::Cache.clear_prefix("frag|" + prefix)
+  end
+end

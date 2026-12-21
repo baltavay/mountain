@@ -1,0 +1,22 @@
+# A Rails-style skip entry for an action callback.
+module Mountain::ActionCallbackSkip
+  kind : String
+  name : String
+  only : String
+  except : String
+
+  def initialize(@kind : String = "all", @name : String = "", @only : String = "",
+    @except : String = "")
+  end
+
+  def matches?(callback_kind : String, callback_name : String,
+    action : String) : Bool
+    return false unless @kind == "all" || @kind == callback_kind
+
+    return false unless @name == callback_name
+
+    return false unless Mountain::Router.action_enabled(action, @only, @except)
+
+    true
+  end
+end

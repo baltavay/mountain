@@ -1,0 +1,104 @@
+# Scoped route registration with implicit rendering of returned action bodies.
+# Mirrors `Mountain::Application` verb helpers while sharing the application
+# router, format negotiation, and layout.
+module Mountain::RouteScope
+  app : Mountain::Application
+  router : Mountain::Router
+
+  def initialize(@app : Mountain::Application, @router : Mountain::Router)
+  end
+
+  # Returns a nested route scope sharing routes and application settings.
+  def scope(prefix : String) : Mountain::RouteScope
+    Mountain::RouteScope.new(@app, @router.scope(prefix))
+  end
+
+  # Adds a route constraint for routes registered after this call.
+  def constrain(condition : Proc(Mountain::Context, Bool))
+    @router.constrain(condition)
+  end
+
+  def use(middleware : Mountain::Middleware)
+    @router.use(middleware)
+  end
+
+  def before(handler : Proc(Mountain::Context, Void))
+    @router.before(handler)
+  end
+
+  # Rails-style route filter alias for `before`.
+  def before_action(handler : Proc(Mountain::Context, Void))
+    @router.before(handler)
+  end
+
+  def after(handler : Proc(Mountain::Context, Void))
+    @router.after(handler)
+  end
+
+  # Rails-style route filter alias for `after`.
+  def after_action(handler : Proc(Mountain::Context, Void))
+    @router.after(handler)
+  end
+
+  # Rails-style namespace alias for `scope`.
+  def namespace(prefix : String) : Mountain::RouteScope
+    scope(prefix)
+  end
+
+  # Registers a route whose handler returns its response body.
+  def add(methods : String, pattern : String,
+    handler : Proc(Mountain::Context, String))
+    @router.add(methods, pattern, @app.render_format_handler(handler))
+  end
+
+  def get(pattern : String, handler : Proc(Mountain::Context, String))
+    add("GET HEAD", pattern, handler)
+  end
+
+  def head(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.head(pattern, handler)
+  end
+
+  def post(pattern : String, handler : Proc(Mountain::Context, String))
+    add("POST", pattern, handler)
+  end
+
+  def put(pattern : String, handler : Proc(Mountain::Context, String))
+    add("PUT", pattern, handler)
+  end
+
+  def patch(pattern : String, handler : Proc(Mountain::Context, String))
+    add("PATCH", pattern, handler)
+  end
+
+  def delete(pattern : String, handler : Proc(Mountain::Context, String))
+    add("DELETE", pattern, handler)
+  end
+
+  def options(pattern : String, handler : Proc(Mountain::Context, String))
+    add("OPTIONS", pattern, handler)
+  end
+
+  def any(pattern : String, handler : Proc(Mountain::Context, String))
+    add("*", pattern, handler)
+  end
+
+  def root(handler : Proc(Mountain::Context, String))
+    get("/", handler)
+  end
+
+  # Registers Rails-style RESTful resource routes.
+  def resources(pattern : String,
+    factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "", param : String = "id",
+    view : String = "")
+    @router.resources(pattern, factory, only, except, param, view)
+  end
+
+  # Registers Rails-style singular resource routes.
+  def resource(pattern : String,
+    factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "", view : String = "")
+    @router.resource(pattern, factory, only, except, view)
+  end
+end

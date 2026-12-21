@@ -1,0 +1,60 @@
+# Server-Sent Events and WebSocket wrappers over `Std::Http::Stream`.
+module Mountain::SSEStream
+  stream : Std::Http::Stream
+
+  def initialize(handle : Int)
+    @stream = Std::Http::Stream.new(handle)
+  end
+
+  # Writes a `data:` event line.
+  def write(data : String) : Bool
+    payload = "data: "
+    rest = data
+    guard = 0
+    while guard < 1000
+      nl = rest.index_of("\n")
+      if nl < 0
+        payload = payload + rest + "\n\n"
+        break
+      end
+      payload = payload + rest.substring(0, nl) + "\ndata: "
+      rest = rest.substring(nl + 1, rest.length - nl - 1)
+      guard = guard + 1
+    end
+    @stream.write(payload)
+  end
+
+  # Writes a named SSE event.
+  def event(name : String, data : String) : Bool
+    payload = "event: " + name + "\n"
+    rest = data
+    guard = 0
+    while guard < 1000
+      nl = rest.index_of("\n")
+      if nl < 0
+        payload = payload + "data: " + rest + "\n\n"
+        break
+      end
+      payload = payload + "data: " + rest.substring(0, nl) + "\n"
+      rest = rest.substring(nl + 1, rest.length - nl - 1)
+      guard = guard + 1
+    end
+    @stream.write(payload)
+  end
+
+  def comment(text : String) : Bool
+    @stream.write(": " + text + "\n\n")
+  end
+
+  def retry(ms : Int) : Bool
+    @stream.write("retry: " + "#{ms}" + "\n\n")
+  end
+
+  def close : Bool
+    @stream.close
+  end
+
+  def closed? : Bool
+    @stream.closed?
+  end
+end

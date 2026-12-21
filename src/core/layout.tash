@@ -1,6 +1,0 @@
-# Layout contract: wraps rendered view content in the application shell
-# (doctype, head, navigation, footer, etc.).
-module Mountain::Layout
-  # Returns the wrapped page for `content` in request context `ctx`.
-  abstract def wrap(content : String, ctx : Mountain::Context) : String
-end

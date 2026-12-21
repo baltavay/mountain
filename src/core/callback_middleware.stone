@@ -1,0 +1,28 @@
+# Middleware adapter that runs a plain callback before or after the next
+# handler.
+module Mountain::CallbackMiddleware
+  include Mountain::Middleware
+
+  # Callback invoked before or after the next handler.
+  callback : Proc(Mountain::Context, Void)
+
+  # When true the callback runs after the next handler returns.
+  after_next : Bool
+
+  # Builds callback middleware.
+  def initialize(@callback : Proc(Mountain::Context, Void), @after_next : Bool = false)
+  end
+
+  # Runs the callback before or after the downstream handler.
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if !@after_next
+      @callback.call(ctx)
+      return if ctx.halted
+
+      nxt.call
+    else
+      nxt.call
+      @callback.call(ctx)
+    end
+  end
+end

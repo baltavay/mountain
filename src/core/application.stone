@@ -1,0 +1,551 @@
+require "std/http"
+
+# Web application: route table, global middleware, pre-routing hooks, static
+# files, 404/405/500 handling, and the blocking HTTP server runner.
+module Mountain::Application
+  include Std::App::Application
+  # Root router owning the route table.
+  router : Mountain::Router
+
+  # Per-application response format registry.
+  formats : Mountain::FormatRegistry
+
+  # Conventional controller-action view registry.
+  views : Mountain::ViewRegistry
+
+  # Default HTML page layout applied by automatic view route helpers.
+  page_layout : Mountain::Layout
+
+  # Configurable global middleware stack.
+  middleware_stack : Mountain::MiddlewareStack
+
+  # Translation catalog shared by request contexts.
+  i18n : Mountain::I18n
+
+  # Application configuration loaded from `config/*.json` and ENV.
+  app_config : Mountain::Config
+
+  # Credential store loaded from encrypted credentials.
+  credentials : Mountain::Credentials
+
+  # Environment-aware database configuration.
+  database_config : Mountain::DatabaseConfig
+
+  # Enables cleartext HTTP/2 when the server starts.
+  http2_enabled : Bool
+
+  # Hooks run before route resolution (auth gates, method overrides, etc.).
+  before_routing_hooks : Array(Proc(Mountain::Context, Void))
+
+  # Handler used when no route matches the path.
+  not_found_handler : Proc(Mountain::Context, Void)
+
+  # Handler used when a route handler raises an exception.
+  error_handler : Proc(Mountain::Context, String, Void)
+
+  # Static file root; empty disables static serving.
+  static_root : String
+
+  # Creates an application with default 404 and 500 handlers.
+  def initialize
+    @router = Mountain::Router.new("")
+    @formats = Mountain::Formats.default_registry
+    @views = Mountain::ViewRegistry.new
+    @page_layout = Mountain::Layouts::None.new
+    @middleware_stack = Mountain::MiddlewareStack.new
+    @i18n = Mountain::I18n.new
+    @app_config = Mountain::Config.new
+    @credentials = Mountain::Credentials.new
+    @database_config = Mountain::DatabaseConfig.new
+    @http2_enabled = false
+    @before_routing_hooks = []
+    @static_root = ""
+    nf : Proc(Mountain::Context, Void) = proc do |ctx|
+      ctx.response.status = 404
+      ctx.text("Not Found")
+    end
+    @not_found_handler = nf
+    eh : Proc(Mountain::Context, String, Void) = proc do |ctx, message|
+      ctx.response.status = 500
+      ctx.text("Internal Server Error")
+    end
+    @error_handler = eh
+  end
+
+  # Registers a response format (used by format chips).
+  def register_format(format : Mountain::Format)
+    @formats.register(format)
+  end
+
+  # Registers the conventional view handler for `controller#action`.
+  def view(controller : String, action : String,
+    handler : Proc(Mountain::Context, String))
+    @views.register(controller, action, handler)
+  end
+
+  # Sets the default HTML layout used by automatic view route helpers.
+  # Configure this before registering view routes.
+  def layout(page_layout : Mountain::Layout)
+    @page_layout = page_layout
+  end
+
+  # Returns the mutable configurable middleware stack.
+  def middleware : Mountain::MiddlewareStack
+    @middleware_stack
+  end
+
+  # Adds global middleware to the stack.
+  def use(middleware : Mountain::Middleware)
+    @middleware_stack.use(middleware)
+  end
+
+  # Adds a named global middleware entry.
+  def use_named(middleware : Mountain::Middleware, name : String)
+    @middleware_stack.use(middleware, name)
+  end
+
+  # Adds a CSP middleware for `policy`.
+  def csp(policy : Mountain::CSP)
+    @middleware_stack.use(Mountain::CSPMiddleware.new(policy), "csp")
+  end
+
+  # Replaces the shared translation catalog.
+  def set_i18n(i18n : Mountain::I18n)
+    @i18n = i18n
+  end
+
+  # Replaces the application configuration.
+  def set_config(config : Mountain::Config)
+    @app_config = config
+  end
+
+  # Reloads config, credentials, database config, and i18n from `root`.
+  def configure(root : String = ".")
+    @app_config = Mountain::Config.new(root)
+    env = @app_config.environment
+    @credentials = Mountain::Credentials.new(root, env)
+    @database_config = Mountain::DatabaseConfig.new(root, env)
+    @i18n = Mountain::I18n.new(root)
+  end
+
+  # Enables cleartext HTTP/2 support on the server.
+  def enable_http2(enabled : Bool = true)
+    @http2_enabled = enabled
+  end
+
+  # Adds a callback that runs before matched route handlers.
+  def before(handler : Proc(Mountain::Context, Void))
+    use(Mountain::CallbackMiddleware.new(handler, false))
+  end
+
+  # Adds a callback that runs after matched route handlers.
+  def after(handler : Proc(Mountain::Context, Void))
+    use(Mountain::CallbackMiddleware.new(handler, true))
+  end
+
+  # Registers a hook invoked before route resolution.
+  def before_routing(handler : Proc(Mountain::Context, Void))
+    @before_routing_hooks.push(handler)
+  end
+
+  # Replaces the 404 handler.
+  def not_found(handler : Proc(Mountain::Context, Void))
+    @not_found_handler = handler
+  end
+
+  # Replaces the 500 handler.
+  def error(handler : Proc(Mountain::Context, String, Void))
+    @error_handler = handler
+  end
+
+  # Enables static file serving rooted at `root`.
+  def static(root : String)
+    @static_root = root
+  end
+
+  # Returns a scoped route builder sharing the application route table,
+  # format negotiation, and layout.
+  def scope(prefix : String) : Mountain::RouteScope
+    Mountain::RouteScope.new(self, @router.scope(prefix))
+  end
+
+  # Registers a `GET` route (also matching `HEAD`). The handler may write the
+  # response directly (`Void`) or return a body string, which is rendered using
+  # the negotiated format and application layout.
+  def get(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_format_handler(handler))
+  end
+
+  # Registers a `HEAD` route.
+  def head(pattern : String, handler : Proc(Mountain::Context, Void))
+    @router.head(pattern, handler)
+  end
+
+  # Registers a `POST` route. Return a body string to auto-render it.
+  def post(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_format_handler(handler))
+  end
+
+  # Registers a `PUT` route. Return a body string to auto-render it.
+  def put(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_format_handler(handler))
+  end
+
+  # Registers a `PATCH` route. Return a body string to auto-render it.
+  def patch(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_format_handler(handler))
+  end
+
+  # Registers a `DELETE` route. Return a body string to auto-render it.
+  def delete(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_format_handler(handler))
+  end
+
+  # Registers an `OPTIONS` route. Return a body string to auto-render it.
+  def options(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.options(pattern, render_format_handler(handler))
+  end
+
+  # Registers a route accepting every HTTP method. Return a body string to
+  # auto-render it.
+  def any(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_format_handler(handler))
+  end
+
+  # Wraps a view-returning handler so its renderable is written as HTML when
+  # the action did not already write a response.
+  def render_view_handler(handler : Proc(Mountain::Context, Mountain::Renderable)) : Proc(Mountain::Context, Void)
+    layout = @page_layout
+    proc do |ctx|
+      view = handler.call(ctx)
+      body = view.render
+      ctx.html(layout.wrap(body, ctx)) if body != "" && ctx.response.body == ""
+    end
+  end
+
+  # Wraps an HTML-returning handler with an explicit layout.
+  def render_html_layout_handler(layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+    proc do |ctx|
+      body = handler.call(ctx)
+      ctx.html(layout.wrap(body, ctx)) if body != "" && ctx.response.body == ""
+    end
+  end
+
+  # Wraps a String-returning handler so its HTML is written (through the
+  # application layout) when the action did not already render a response.
+  def render_html_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+    layout = @page_layout
+    proc do |ctx|
+      body = handler.call(ctx)
+      ctx.html(layout.wrap(body, ctx)) if body != "" && ctx.response.body == ""
+    end
+  end
+
+  # Wraps a String-returning handler so the body uses the negotiated request
+  # format's content type when the action did not already render a response.
+  # HTML bodies are wrapped by the application layout.
+  def render_format_handler(handler : Proc(Mountain::Context, String)) : Proc(Mountain::Context, Void)
+    layout = @page_layout
+    proc do |ctx|
+      body = handler.call(ctx)
+      if body != "" && ctx.response.body == ""
+        body = layout.wrap(body, ctx) if ctx.format.symbol == :html
+        ctx.write_format_body(ctx.format, body)
+      end
+    end
+  end
+
+  # Registers a GET route returning HTML from a view-returning action.
+  def get_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_html_handler(handler))
+  end
+
+  # Registers a POST route returning HTML from a view-returning action.
+  def post_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_html_handler(handler))
+  end
+
+  # Registers a PUT route returning HTML from a view-returning action.
+  def put_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_html_handler(handler))
+  end
+
+  # Registers a PATCH route returning HTML from a view-returning action.
+  def patch_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_html_handler(handler))
+  end
+
+  # Registers a DELETE route returning HTML from a view-returning action.
+  def delete_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_html_handler(handler))
+  end
+
+  # Registers an any-method route returning HTML from a view-returning action.
+  def any_html(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_html_handler(handler))
+  end
+
+  # Registers HTML route helpers with a per-route layout override.
+  def get_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a POST HTML route with a per-route layout override.
+  def post_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a PUT HTML route with a per-route layout override.
+  def put_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a PATCH HTML route with a per-route layout override.
+  def patch_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a DELETE HTML route with a per-route layout override.
+  def delete_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers an any-method HTML route with a per-route layout override.
+  def any_html_with_layout(pattern : String, layout : Mountain::Layout,
+    handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_html_layout_handler(layout, handler))
+  end
+
+  # Registers a Server-Sent Events route. `handler` runs on a dedicated
+  # connection thread and receives an `Mountain::SSEStream`.
+  def sse(pattern : String, handler : Proc(Mountain::SSEStream, Void))
+    @router.get(pattern, proc do |ctx|
+      ok = ctx.http.start_stream(proc do |handle|
+        handler.call(Mountain::SSEStream.new(handle))
+      end, "text/event-stream", "Cache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n")
+      unless ok
+        ctx.response.status = 500
+        ctx.text("stream unavailable")
+      end
+    end)
+  end
+
+  # Registers a WebSocket route. `handler` runs on a dedicated connection
+  # thread and receives an `Mountain::WebSocket`.
+  def websocket(pattern : String, handler : Proc(Mountain::WebSocket, Void))
+    @router.get(pattern, proc do |ctx|
+      ok = ctx.http.start_websocket(proc do |handle|
+        handler.call(Mountain::WebSocket.new(handle))
+      end)
+      unless ok
+        ctx.response.status = 426
+        ctx.text("Upgrade Required")
+      end
+    end)
+  end
+
+  # Registers a GET route returning a body rendered for the request format.
+  def get_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.get(pattern, render_format_handler(handler))
+  end
+
+  # Registers a POST route returning a body rendered for the request format.
+  def post_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.post(pattern, render_format_handler(handler))
+  end
+
+  # Registers a PUT route returning a body rendered for the request format.
+  def put_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.put(pattern, render_format_handler(handler))
+  end
+
+  # Registers a PATCH route returning a body rendered for the request format.
+  def patch_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.patch(pattern, render_format_handler(handler))
+  end
+
+  # Registers a DELETE route returning a body rendered for the request format.
+  def delete_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.delete(pattern, render_format_handler(handler))
+  end
+
+  # Registers an any-method route returning a body for the request format.
+  def any_format(pattern : String, handler : Proc(Mountain::Context, String))
+    @router.any(pattern, render_format_handler(handler))
+  end
+
+  # Registers a GET route that automatically renders a returned Renderable.
+  def get_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.get(pattern, render_view_handler(handler))
+  end
+
+  # Registers a POST route that automatically renders a returned Renderable.
+  def post_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.post(pattern, render_view_handler(handler))
+  end
+
+  # Registers a PUT route that automatically renders a returned Renderable.
+  def put_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.put(pattern, render_view_handler(handler))
+  end
+
+  # Registers a PATCH route that automatically renders a returned Renderable.
+  def patch_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.patch(pattern, render_view_handler(handler))
+  end
+
+  # Registers a DELETE route that automatically renders a returned Renderable.
+  def delete_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.delete(pattern, render_view_handler(handler))
+  end
+
+  # Registers an any-method route that automatically renders a returned Renderable.
+  def any_view(pattern : String, handler : Proc(Mountain::Context, Mountain::Renderable))
+    @router.any(pattern, render_view_handler(handler))
+  end
+
+  # Registers Rails-style RESTful resource routes.
+  def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "", param : String = "id",
+    view : String = "")
+    @router.resources(pattern, factory, only, except, param, view)
+  end
+
+  # Registers Rails-style singular resource routes.
+  def resource(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+    only : String = "", except : String = "", view : String = "")
+    @router.resource(pattern, factory, only, except, view)
+  end
+
+  # Handles one raw HTTP request from the underlying server.
+  def handle(http : Std::Http::Context)
+    return if Std::Http.serve_static(http, @static_root, http.request.path) if @static_root != ""
+
+    ctx = Mountain::Context.new(http, @formats, @i18n, @views)
+    Mountain::Current.capture_request(ctx)
+    begin
+      Mountain::MethodOverride.apply(ctx)
+      dispatch(ctx)
+    rescue => e
+      @error_handler.call(ctx, e)
+    end
+  end
+
+  # Resolves the route, comparing the format-stripped path with the literal
+  # path when the request carried a recognized format extension. A literal
+  # route such as `/robots.txt` wins over a lower-specificity wildcard on the
+  # stripped path; a specific route on `/items` wins over a wildcard on
+  # `/items.json`.
+  def resolve_route(ctx : Mountain::Context) : Int
+    idx = @router.resolve(ctx)
+    return idx unless ctx.format_from_path
+
+    stripped_idx = idx
+    stripped_score = ctx.matched_score
+    stripped_path_matched = ctx.path_matched
+    stripped_path_score = ctx.path_score
+    stripped_allowed = ctx.allowed_methods
+    stripped_pattern = ctx.matched_pattern
+    stripped_params : Hash(String, String) = ctx.path_params
+    stripped_route_path = ctx.route_path
+    ctx.route_path = ctx.path
+    full_idx = @router.resolve(ctx)
+    full_score = ctx.matched_score
+    full_path_matched = ctx.path_matched
+    full_path_score = ctx.path_score
+    full_allowed = ctx.allowed_methods
+    full_pattern = ctx.matched_pattern
+    full_params : Hash(String, String) = ctx.path_params
+    choose_full = false
+    if full_idx >= 0
+      choose_full = true if stripped_idx < 0 || full_score > stripped_score
+    elsif full_path_matched
+      choose_full = true if !stripped_path_matched || full_path_score > stripped_path_score
+    end
+    return full_idx if choose_full
+
+    ctx.path_params = stripped_params
+    ctx.matched_pattern = stripped_pattern
+    ctx.allowed_methods = stripped_allowed
+    ctx.path_matched = stripped_path_matched
+    ctx.matched_score = stripped_score
+    ctx.path_score = stripped_path_score
+    ctx.route_path = stripped_route_path
+    stripped_idx
+  end
+
+  # Runs pre-routing hooks, resolves the route, and invokes the middleware
+  # pipeline (or the 404/405 handler).
+  def dispatch(ctx : Mountain::Context)
+    i = 0
+    while i < @before_routing_hooks.length
+      return if ctx.halted
+
+      @before_routing_hooks[i].call(ctx)
+      i = i + 1
+    end
+    return if ctx.halted
+
+    idx = resolve_route(ctx)
+    if idx < 0
+      if ctx.path_matched
+        ctx.response.status = 405
+        ctx.text("Method Not Allowed")
+        ctx.header("Allow", ctx.allowed_methods) if ctx.allowed_methods != ""
+      else
+        @not_found_handler.call(ctx)
+      end
+      return
+    end
+    route = @router.routes[idx]
+    global = @middleware_stack.to_a
+    if global.length == 0
+      Mountain::Pipeline.run(route.middlewares, ctx, route.handler)
+      return
+    end
+    mws : Array(Mountain::Middleware) = []
+    global.each do |m|
+      mws.push(m)
+    end
+    route.middlewares.each do |m|
+      mws.push(m)
+    end
+    Mountain::Pipeline.run(mws, ctx, route.handler)
+  end
+
+  # Returns the configured page-cache prefix, when PageCache is in use.
+  def page_cache_prefix : Option(String)
+    items = @middleware_stack.to_a
+    i = 0
+    while i < items.length
+      mw = items[i]
+      case mw
+      when Mountain::PageCache
+        return Some(mw.prefix)
+      end
+      i = i + 1
+    end
+    None
+  end
+
+  # Blocking server runner. Returns the bound address if the server stops.
+  def run(port : Int) : String
+    Std::App.set_application(self)
+    server = Std::Http::Server.new do |context|
+      Std::App.application.handle(context)
+    end
+    server.enable_http2(true) if @http2_enabled
+    cache_prefix = page_cache_prefix
+    server.enable_page_cache(cache_prefix.value) if cache_prefix.some?
+    address = server.bind_tcp(port)
+    puts "Listening on http://#{address}"
+    server.listen
+    address
+  end
+end

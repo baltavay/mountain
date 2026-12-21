@@ -1,0 +1,52 @@
+require "../src/mountain"
+require "./support/resource_actions_stub"
+require "std/image"
+require "./support/spec_helper"
+
+describe "uploader" do
+  it "stores uploads, processes image variants, and removes files" do
+    tmp = MountainSpecHelper.tmpdir
+    src = tmp + "/source.jpg"
+    made = Std::Fs.run("magick -size 320x200 xc:red " + MountainSpecHelper.quote(src))
+    expect(made).to be_true
+    bytes = Std::Fs.read(src)
+    uploader = Mountain::Uploader.new(tmp, "uploads", "/uploads")
+    uploader.mount("products/thumb")
+    part = Std::Http::Upload.new("image", "photo.jpg", "image/jpeg", bytes)
+    key = uploader.store_upload(part)
+    expect(key != "").to be_true
+    expect(key.starts_with("products/thumb/")).to be_true
+    expect(uploader.exists?(key)).to be_true
+    expect(uploader.read(key).length).to eq(bytes.length)
+    expect(uploader.url_for(key).starts_with("/uploads/products/thumb/")).to be_true
+
+    opts = "{\"versions\":{\"thumb\":{\"crop\":{\"x\":0.25,\"y\":0.25,\"width\":0.5,\"height\":0.5},\"resize\":{\"width\":80,\"height\":80,\"mode\":\"cover\"},\"quality\":72,\"format\":\"webp\"}}}"
+    desc = uploader.store_image(part, "products/card", opts)
+    parsed = Std::Json.parse(desc)
+    expect(parsed.ok?).to be_true
+    obj = parsed.value
+    expect(Std::Json.get_bool(obj, "ok", false)).to be_true
+    original_key = Std::Json.get_str(obj, "key")
+    expect(uploader.exists?(original_key)).to be_true
+    variants = Std::Json.get(obj, "variants").value
+    thumb = Std::Json.get(variants, "thumb").value
+    expect(Std::Json.get_bool(thumb, "ok", false)).to be_true
+    thumb_key = Std::Json.get_str(thumb, "key")
+    expect(uploader.exists?(thumb_key)).to be_true
+    dims = Std::Fs.capture("magick identify -format '%wx%h' " + MountainSpecHelper.quote(uploader.path_for(thumb_key))).strip
+    expect(dims).to eq("80x80")
+    expect(Std::Json.get_str(thumb, "format")).to eq("webp")
+    expect(Std::Json.get_int(thumb, "quality", 0)).to eq(72)
+
+    direct = tmp + "/direct.png"
+    res = Std::Json.parse(Std::Image.process(src, direct, "{\"crop\":{\"x\":0.25,\"y\":0.25,\"width\":0.5,\"height\":0.5},\"resize\":{\"width\":160,\"height\":0,\"mode\":\"inside\",\"allow_upscale\":true},\"quality\":90}"))
+    expect(Std::Json.get_bool(res.value, "ok", false)).to be_true
+    expect(Std::Json.get_int(res.value, "width", 0)).to eq(160)
+    expect(Std::Json.get_int(res.value, "height", 0)).to eq(100)
+
+    expect(uploader.remove(thumb_key)).to be_true
+    expect(uploader.exists?(thumb_key)).to be_false
+    expect(uploader.remove(key)).to be_true
+    MountainSpecHelper.rm_rf(tmp)
+  end
+end

@@ -1,0 +1,233 @@
+# Internationalization: locale files, fallbacks, and interpolation.
+# Locale files live in `config/locales/<locale>.json` (flat or nested JSON
+# objects). `config/i18n.json` may set `default_locale`, `available_locales`
+# (string or array), and `fallbacks`.
+module Mountain::I18n
+  root : String
+
+  default_locale : String
+
+  available : Array(String)
+
+  fallbacks_enabled : Bool
+
+  locales : Hash(String, Int)
+
+  def initialize(root : String = ".", default_locale : String = "")
+    @root = root
+    @root = "." if @root == ""
+    @default_locale = default_locale
+    @available = Array(String).new(0, "")
+    @fallbacks_enabled = true
+    @locales = {}
+    load_config
+    load_locale_files
+    @default_locale = "en" if @default_locale == ""
+    @available.push(@default_locale) if @available.length == 0
+  end
+
+  def load_config
+    path = @root + "/config/i18n.json"
+    return unless Std::Fs.exists(path)
+
+    raw = Std::Fs.read(path)
+    return if raw.strip == ""
+
+    parsed = Std::Json.parse(raw)
+    return if parsed.err?
+
+    obj = parsed.value
+    return unless Std::Json.is_object(obj)
+
+    d = Std::Json.get_str(obj, "default_locale")
+    @default_locale = d if d != ""
+    @fallbacks_enabled = Std::Json.get_bool(obj, "fallbacks", true)
+    if Std::Json.has(obj, "available_locales")
+      val = Std::Json.get(obj, "available_locales").value
+      if Std::Json.is_array(val)
+        i = 0
+        while i < Std::Json.array_len(val)
+          s = Std::Json.as_string(Std::Json.array_get(val, i))
+          @available.push(s) if s != ""
+          i = i + 1
+        end
+      elsif Std::Json.is_string(val)
+        words = Mountain::I18n.split_list(Std::Json.as_string(val))
+        words.each do |w|
+          @available.push(w) if w != ""
+        end
+      end
+    end
+  end
+
+  # Splits a comma/whitespace-separated locale list.
+  def self.split_list(s : String) : Array(String)
+    out = Array(String).new(0, "")
+    start = -1
+    i = 0
+    while i < s.length
+      c = s.byte_at(i)
+      if c == 44 || c == 32 || c == 9
+        if start >= 0
+          out.push(s.substring(start, i - start))
+          start = -1
+        end
+      else
+        start = i if start < 0
+      end
+      i = i + 1
+    end
+    out.push(s.substring(start, s.length - start)) if start >= 0
+    out
+  end
+
+  def self.file_stem(name : String) : String
+    dot = name.index_of(".")
+    return name if dot < 0
+
+    name.substring(0, dot)
+  end
+
+  def load_locale_files
+    dir = @root + "/config/locales"
+    listing = Std::Fs.list(dir)
+    return if listing == ""
+
+    rest = listing
+    guard = 0
+    while rest != "" && guard < 10_000
+      nl = rest.index_of("\n")
+      name = rest
+      if nl >= 0
+        name = rest.substring(0, nl)
+        rest = rest.substring(nl + 1, rest.length - nl - 1)
+      else
+        rest = ""
+      end
+      guard = guard + 1
+      name = name.strip
+      next if name == "" || !name.ends_with(".json")
+
+      load_locale_file(dir + "/" + name)
+    end
+  end
+
+  def load_locale_file(path : String)
+    raw = Std::Fs.read(path)
+    return if raw.strip == ""
+
+    parsed = Std::Json.parse(raw)
+    return if parsed.err?
+
+    obj = parsed.value
+    return unless Std::Json.is_object(obj)
+
+    stem = Mountain::I18n.file_stem(Mountain::I18n.basename(path))
+    locale = stem
+    target = obj
+    # Support Rails-like top-level locale wrappers: {"en": {...}}.
+    if Std::Json.has(obj, stem)
+      inner = Std::Json.get(obj, stem).value
+      target = inner if Std::Json.is_object(inner)
+    end
+    merge_locale(locale, target)
+  end
+
+  def self.basename(path : String) : String
+    i = path.length - 1
+    while i >= 0
+      return path.substring(i + 1, path.length - i - 1) if path.byte_at(i) == 47
+
+      i = i - 1
+    end
+    path
+  end
+
+  def merge_locale(locale : String, obj : Int)
+    if @locales.has?(locale)
+      existing = @locales[locale]
+      @locales[locale] = Std::Json.merge(existing, obj)
+    else
+      @locales[locale] = obj
+    end
+    @available.push(locale) unless has_locale?(locale)
+  end
+
+  def has_locale?(locale : String) : Bool
+    i = 0
+    while i < @available.length
+      return true if @available[i] == locale
+
+      i = i + 1
+    end
+    @locales.has?(locale)
+  end
+
+  def resolve_locale(locale : String) : String
+    return @default_locale if locale == "" || locale == "und"
+
+    return locale if @locales.has?(locale)
+
+    return @default_locale if @fallbacks_enabled
+
+    @default_locale
+  end
+
+  # Looks up a dotted translation key in `locale`.
+  def lookup(locale : String, key : String) : Option(Int)
+    cur_locale = resolve_locale(locale)
+    return None unless @locales.has?(cur_locale)
+
+    obj = @locales[cur_locale]
+    opt = Mountain::Config.lookup_in(obj, key)
+    return opt if opt.some?
+
+    if @fallbacks_enabled && cur_locale != @default_locale && @locales.has?(@default_locale)
+      return Mountain::Config.lookup_in(@locales[@default_locale], key)
+    end
+    None
+  end
+
+  def translate(locale : String, key : String, fallback : String = "") : String
+    opt = lookup(locale, key)
+    return fallback unless opt.some?
+
+    v = opt.value
+    return Std::Json.as_string(v) if Std::Json.is_string(v)
+
+    return "#{Std::Json.as_int(v)}" if Std::Json.is_int(v)
+
+    return "#{Std::Json.as_float(v)}" if Std::Json.is_float(v)
+
+    return Std::Json.as_bool(v) ? "true" : "false" if Std::Json.is_bool(v)
+
+    fallback
+  end
+
+  def has?(locale : String, key : String) : Bool
+    lookup(locale, key).some?
+  end
+
+  # Replaces `%{name}` in a translated template.
+  def translate_param(locale : String, key : String, name : String,
+    value : String, fallback : String = "") : String
+    template = translate(locale, key, fallback)
+    Mountain::I18n.replace_all(template, "%{" + name + "}", value)
+  end
+
+  def self.replace_all(s : String, old : String, repl : String) : String
+    return s if old == ""
+
+    out = ""
+    rest = s
+    guard = 0
+    idx = rest.index_of(old)
+    while idx >= 0 && guard < 1000
+      out = out + rest.substring(0, idx) + repl
+      rest = rest.substring(idx + old.length, rest.length - idx - old.length)
+      idx = rest.index_of(old)
+      guard = guard + 1
+    end
+    out + rest
+  end
+end

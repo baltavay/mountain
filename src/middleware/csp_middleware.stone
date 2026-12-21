@@ -1,0 +1,18 @@
+# Adds a configured Content-Security-Policy header to responses.
+module Mountain::CSPMiddleware
+  include Mountain::Middleware
+
+  policy : Mountain::CSP
+
+  def initialize(@policy : Mountain::CSP)
+  end
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if @policy.enabled
+      ctx.set_attr("csp_nonce", @policy.nonce_value) if @policy.nonce_value != "" && @policy.header_value != ""
+      value = @policy.header_value
+      ctx.set_header(@policy.header_name, value) if value != "" && !ctx.has_header?(@policy.header_name)
+    end
+    nxt.call
+  end
+end

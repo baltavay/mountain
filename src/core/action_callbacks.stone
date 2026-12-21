@@ -1,0 +1,300 @@
+# Rails-style controller action callbacks: before_action, around_action,
+# after_action, conditions, prepend/append, and skip_* helpers.
+module Mountain::ActionCallbacks
+  before_callbacks : Array(Mountain::ActionCallback) = []
+  after_callbacks : Array(Mountain::ActionCallback) = []
+  around_callbacks : Array(Mountain::AroundActionCallback) = []
+  callback_skips : Array(Mountain::ActionCallbackSkip) = []
+  callbacks_configured : Bool = false
+  callback_action_result : String = ""
+
+  # Override to declare controller callbacks with before_action/around_action/
+  # after_action. Called once lazily per controller instance.
+  def configure_callbacks
+  end
+
+  # Additional hook for controllers that inherit callbacks from an
+  # application base controller without overriding `configure_callbacks`.
+  def configure_controller_callbacks
+  end
+
+  def ensure_callbacks
+    return if @callbacks_configured
+
+    @callbacks_configured = true
+    configure_callbacks
+    configure_controller_callbacks
+  end
+
+  def before_action(only : String = "", except : String = "", name : String = "",
+    prepend : Bool = false,
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    ensure_callbacks
+    cb = Mountain::ActionCallback.new(name, only, except, handler, if_condition, unless_condition)
+    if prepend
+      out : Array(Mountain::ActionCallback) = []
+      out.push(cb)
+      @before_callbacks.each do |old|
+        out.push(old)
+      end
+      @before_callbacks = out
+    else
+      @before_callbacks.push(cb)
+    end
+  end
+
+  def prepend_before_action(only : String = "", except : String = "", name : String = "",
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    before_action(only, except, name, true, if_condition, unless_condition, handler)
+  end
+
+  def append_before_action(only : String = "", except : String = "", name : String = "",
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    before_action(only, except, name, false, if_condition, unless_condition, handler)
+  end
+
+  def before_filter(only : String = "", except : String = "", name : String = "",
+    prepend : Bool = false,
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    before_action(only, except, name, prepend, if_condition, unless_condition, handler)
+  end
+
+  def after_action(only : String = "", except : String = "", name : String = "",
+    prepend : Bool = false,
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    ensure_callbacks
+    cb = Mountain::ActionCallback.new(name, only, except, handler, if_condition, unless_condition)
+    if prepend
+      out : Array(Mountain::ActionCallback) = []
+      out.push(cb)
+      @after_callbacks.each do |old|
+        out.push(old)
+      end
+      @after_callbacks = out
+    else
+      @after_callbacks.push(cb)
+    end
+  end
+
+  def prepend_after_action(only : String = "", except : String = "", name : String = "",
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    after_action(only, except, name, true, if_condition, unless_condition, handler)
+  end
+
+  def append_after_action(only : String = "", except : String = "", name : String = "",
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    after_action(only, except, name, false, if_condition, unless_condition, handler)
+  end
+
+  def after_filter(only : String = "", except : String = "", name : String = "",
+    prepend : Bool = false,
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Void) = proc do |ctx|
+    end)
+    after_action(only, except, name, prepend, if_condition, unless_condition, handler)
+  end
+
+  def around_action(only : String = "", except : String = "", name : String = "",
+    prepend : Bool = false,
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Proc(Void), Void) = proc do |ctx, nxt|
+      nxt.call
+    end)
+    ensure_callbacks
+    cb = Mountain::AroundActionCallback.new(name, only, except, handler, if_condition, unless_condition)
+    if prepend
+      out : Array(Mountain::AroundActionCallback) = []
+      out.push(cb)
+      @around_callbacks.each do |old|
+        out.push(old)
+      end
+      @around_callbacks = out
+    else
+      @around_callbacks.push(cb)
+    end
+  end
+
+  def prepend_around_action(only : String = "", except : String = "", name : String = "",
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Proc(Void), Void) = proc do |ctx, nxt|
+      nxt.call
+    end)
+    around_action(only, except, name, true, if_condition, unless_condition, handler)
+  end
+
+  def append_around_action(only : String = "", except : String = "", name : String = "",
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Proc(Void), Void) = proc do |ctx, nxt|
+      nxt.call
+    end)
+    around_action(only, except, name, false, if_condition, unless_condition, handler)
+  end
+
+  def around_filter(only : String = "", except : String = "", name : String = "",
+    prepend : Bool = false,
+    if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      true
+    end,
+    unless_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
+      false
+    end,
+    handler : Proc(Mountain::Context, Proc(Void), Void) = proc do |ctx, nxt|
+      nxt.call
+    end)
+    around_action(only, except, name, prepend, if_condition, unless_condition, handler)
+  end
+
+  def skip_before_action(name : String, only : String = "", except : String = "")
+    ensure_callbacks
+    @callback_skips.push(Mountain::ActionCallbackSkip.new("before", name, only, except))
+  end
+
+  def skip_after_action(name : String, only : String = "", except : String = "")
+    ensure_callbacks
+    @callback_skips.push(Mountain::ActionCallbackSkip.new("after", name, only, except))
+  end
+
+  def skip_around_action(name : String, only : String = "", except : String = "")
+    ensure_callbacks
+    @callback_skips.push(Mountain::ActionCallbackSkip.new("around", name, only, except))
+  end
+
+  def skip_action_callback(name : String, only : String = "", except : String = "")
+    ensure_callbacks
+    @callback_skips.push(Mountain::ActionCallbackSkip.new("all", name, only, except))
+  end
+
+  def skip_filter(name : String, only : String = "", except : String = "")
+    skip_action_callback(name, only, except)
+  end
+
+  def action_callback_skipped?(kind : String, name : String, action : String) : Bool
+    @callback_skips.each do |skip|
+      return true if skip.matches?(kind, name, action)
+    end
+    false
+  end
+
+  def run_action_before_callbacks(ctx : Mountain::Context, action : String) : Bool
+    @before_callbacks.each do |cb|
+      next if action_callback_skipped?("before", cb.name, action)
+
+      next unless cb.enabled?(ctx, action)
+
+      cb.handler.call(ctx)
+      return false if ctx.halted
+    end
+    true
+  end
+
+  def run_action_after_callbacks(ctx : Mountain::Context, action : String)
+    i = @after_callbacks.length - 1
+    while i >= 0
+      cb = @after_callbacks[i]
+      unless action_callback_skipped?("after", cb.name, action) || !cb.enabled?(ctx, action)
+        cb.handler.call(ctx)
+        return if ctx.halted
+      end
+      i = i - 1
+    end
+  end
+
+  def run_action_around_callbacks(ctx : Mountain::Context, action : String, body : Proc(Void))
+    fn = body
+    i = @around_callbacks.length - 1
+    while i >= 0
+      cb = @around_callbacks[i]
+      inner = fn
+      unless action_callback_skipped?("around", cb.name, action) || !cb.enabled?(ctx, action)
+        fn = proc do
+          cb.handler.call(ctx, inner)
+        end
+      end
+      i = i - 1
+    end
+    fn.call
+  end
+
+  # Runs Rails-style before/around/after callbacks around a controller action.
+  def run_action_callbacks(ctx : Mountain::Context, action : String, body : Proc(String)) : String
+    ensure_callbacks
+    return "" unless run_action_before_callbacks(ctx, action)
+
+    @callback_action_result = ""
+    action_body : Proc(Void) = proc do
+      @callback_action_result = body.call
+    end
+    run_action_around_callbacks(ctx, action, action_body)
+    run_action_after_callbacks(ctx, action) if !ctx.halted
+    @callback_action_result
+  end
+end

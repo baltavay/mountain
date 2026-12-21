@@ -1,0 +1,131 @@
+# Content Security Policy builder and per-request nonce support.
+module Mountain::CSP
+  directives : Array(String)
+
+  report_only : Bool
+
+  enabled : Bool
+
+  nonce_value : String
+
+  nonce_directive_names : Array(String)
+
+  def initialize(report_only : Bool = false)
+    @directives = Array(String).new(0, "")
+    @report_only = report_only
+    @enabled = true
+    @nonce_value = ""
+    @nonce_directive_names = Array(String).new(0, "")
+  end
+
+  # Enables a random nonce and appends it to the named directives.
+  def with_nonce(directives : String = "script-src style-src") : String
+    @nonce_value = Std::Crypto.random_hex(16)
+    @nonce_directive_names = Mountain::Params.split_words(directives)
+    @nonce_value
+  end
+
+  def nonce : String
+    @nonce_value = Std::Crypto.random_hex(16) if @nonce_value == ""
+    @nonce_value
+  end
+
+  def disable
+    @enabled = false
+  end
+
+  def enable
+    @enabled = true
+  end
+
+  def set(name : String, values : String) : Void
+    @directives.push(name + " " + values)
+  end
+
+  def default_src(values : String) : Void
+    set("default-src", values)
+  end
+
+  def script_src(values : String) : Void
+    set("script-src", values)
+  end
+
+  def style_src(values : String) : Void
+    set("style-src", values)
+  end
+
+  def img_src(values : String) : Void
+    set("img-src", values)
+  end
+
+  def font_src(values : String) : Void
+    set("font-src", values)
+  end
+
+  def connect_src(values : String) : Void
+    set("connect-src", values)
+  end
+
+  def media_src(values : String) : Void
+    set("media-src", values)
+  end
+
+  def object_src(values : String) : Void
+    set("object-src", values)
+  end
+
+  def frame_src(values : String) : Void
+    set("frame-src", values)
+  end
+
+  def frame_ancestors(values : String) : Void
+    set("frame-ancestors", values)
+  end
+
+  def base_uri(values : String) : Void
+    set("base-uri", values)
+  end
+
+  def form_action(values : String) : Void
+    set("form-action", values)
+  end
+
+  def worker_src(values : String) : Void
+    set("worker-src", values)
+  end
+
+  def child_src(values : String) : Void
+    set("child-src", values)
+  end
+
+  def report_uri(values : String) : Void
+    set("report-uri", values)
+  end
+
+  def header_name : String
+    @report_only ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy"
+  end
+
+  def header_value : String
+    out = ""
+    i = 0
+    while i < @directives.length
+      out = out + "; " if out != ""
+      d = @directives[i]
+      d = d + " 'nonce-" + @nonce_value + "'" if @nonce_value != "" && nonce_applies?(d)
+      out = out + d
+      i = i + 1
+    end
+    out
+  end
+
+  def nonce_applies?(directive : String) : Bool
+    i = 0
+    while i < @nonce_directive_names.length
+      return true if directive.starts_with(@nonce_directive_names[i] + " ") || directive == @nonce_directive_names[i]
+
+      i = i + 1
+    end
+    false
+  end
+end

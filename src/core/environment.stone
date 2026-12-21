@@ -1,0 +1,29 @@
+# Environment helpers for Mountain applications.
+module Mountain::Environment
+
+  # Active environment name from `MOUNTAIN_ENV`, `STONE_ENV`, or `RAILS_ENV`.
+  def self.name : String
+    n = Std::Env.get("MOUNTAIN_ENV")
+    n = Std::Env.get("STONE_ENV") if n == ""
+    n = Std::Env.get("RAILS_ENV") if n == ""
+    n = "development" if n == ""
+    n
+  end
+
+  # Returns true when the active environment equals `env_name`.
+  def self.is?(env_name : String) : Bool
+    env_name == Mountain::Environment.name
+  end
+
+  def self.production? : Bool
+    Mountain::Environment.name == "production"
+  end
+
+  def self.development? : Bool
+    Mountain::Environment.name == "development"
+  end
+
+  def self.test? : Bool
+    Mountain::Environment.name == "test"
+  end
+end

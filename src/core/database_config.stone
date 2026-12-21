@@ -1,0 +1,149 @@
+# Environment-aware database configuration.
+# Reads config/database.json with the shape:
+#   {
+#     "production": { "primary": { "adapter": "sqlite3", "database": "storage/production.sqlite3" } },
+#     "development": { "adapter": "sqlite3", "database": "db/development.db" }
+#   }
+# `DATABASE_URL` (sqlite3:path or sqlite:///path) overrides the selected
+# primary database. Additional named connections can be opened with
+# `open_named("cache")`.
+module Mountain::DatabaseConfig
+  root : String
+
+  environment : String
+
+  data : Int
+
+  env_data : Int
+
+  adapter : String
+
+  database : String
+
+  pool : Int
+
+  timeout : Int
+
+  last_error : String
+
+  def initialize(root : String = ".", environment : String = "")
+    @root = root
+    @root = "." if @root == ""
+    @environment = environment
+    @environment = Mountain::Environment.name if @environment == ""
+    @data = Std::Json.object_new
+    @env_data = Std::Json.object_new
+    @adapter = "sqlite3"
+    @database = ""
+    @pool = 5
+    @timeout = 5000
+    @last_error = ""
+    load
+  end
+
+  def load : Bool
+    path = @root + "/config/database.json"
+    if Std::Fs.exists(path)
+      raw = Std::Fs.read(path)
+      if raw.strip != ""
+        parsed = Std::Json.parse(raw)
+        if parsed.err?
+          @last_error = path + ": " + parsed.error
+          return false
+        end
+        @data = parsed.value if Std::Json.is_object(parsed.value)
+      end
+    end
+    @env_data = @data
+    if Std::Json.has(@data, @environment)
+      candidate = Std::Json.get(@data, @environment).value
+      @env_data = candidate if Std::Json.is_object(candidate)
+    end
+    apply_node(primary_node)
+    true
+  end
+
+  def primary_node : Int
+    if Std::Json.has(@env_data, "primary")
+      p = Std::Json.get(@env_data, "primary").value
+      return p if Std::Json.is_object(p)
+    end
+    @env_data
+  end
+
+  def node_for(name : String) : Int
+    return primary_node if name == "" || name == "primary"
+
+    if Std::Json.has(@env_data, name)
+      n = Std::Json.get(@env_data, name).value
+      return n if Std::Json.is_object(n)
+    end
+    primary_node
+  end
+
+  def apply_node(node : Int)
+    @adapter = "sqlite3"
+    @database = ""
+    @pool = 5
+    @timeout = 5000
+    if Std::Json.is_object(node)
+      @adapter = Std::Json.get_str(node, "adapter") if Std::Json.get_str(node, "adapter") != ""
+      @database = Std::Json.get_str(node, "database")
+      @database = Std::Json.get_str(node, "path") if @database == ""
+      @pool = Std::Json.get_int(node, "pool", 5)
+      @timeout = Std::Json.get_int(node, "timeout", 5000)
+    end
+    @database = "db/development.db" if @database == "" && @environment == "development"
+    @database = "db/test.db" if @database == "" && @environment == "test"
+    @database = "storage/production.sqlite3" if @database == "" && @environment == "production"
+    # Application-specific legacy override.
+    legacy_db = Std::Env.get("STONE_DB")
+    @database = legacy_db if legacy_db != ""
+    # DATABASE_URL overrides the primary connection.
+    url = Std::Env.get("DATABASE_URL")
+    if url != ""
+      @adapter = "sqlite3"
+      if url.starts_with("sqlite3:///")
+        @database = "/" + url.substring(10, url.length - 10)
+      elsif url.starts_with("sqlite3://")
+        @database = url.substring(10, url.length - 10)
+      elsif url.starts_with("sqlite3:")
+        @database = url.substring(8, url.length - 8)
+      elsif url.starts_with("sqlite:///")
+        @database = "/" + url.substring(9, url.length - 9)
+      elsif url.starts_with("sqlite:")
+        @database = url.substring(7, url.length - 7)
+      end
+    end
+    @database = "db/development.db" if @database == ""
+  end
+
+  def database_path : String
+    @database
+  end
+
+  def adapter_name : String
+    @adapter
+  end
+
+  def sqlite? : Bool
+    a = @adapter.downcase
+    a == "sqlite3" || a == "sqlite"
+  end
+
+  # Opens a SQLite connection for the primary database.
+  def open : Result(Int, String)
+    return open_named("primary")
+  end
+
+  def open_named(name : String) : Result(Int, String)
+    apply_node(node_for(name))
+    return Err("unsupported database adapter '" + @adapter + "' (only sqlite3 is available)") unless sqlite?
+
+    Std::Sqlite.open(@database)
+  end
+
+  def to_json : String
+    Std::Json.stringify(@data)
+  end
+end

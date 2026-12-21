@@ -1,0 +1,892 @@
+# stonefmt: disable Style/OneModulePerFile
+require "../../src/mountain"
+root = Std::Env.get("MOUNTAIN_SPEC_TMP")
+
+module AddHeader
+  include Mountain::Middleware
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    ctx.header("X-MW", "outer")
+    nxt.call
+    ctx.header("X-After", "done")
+  end
+end
+
+module FastCacheProbe
+  include Mountain::Middleware
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if ctx.path == "/fast-cache-probe"
+      marker = Std::Env.get("MOUNTAIN_SPEC_TMP") + "/fast-cache-probe.hits"
+      Std::Fs.write(marker, Std::Fs.read(marker) + "x")
+    end
+    nxt.call
+  end
+end
+
+module StackOrderMiddleware
+  include Mountain::Middleware
+  label : String
+
+  def initialize(@label : String)
+  end
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    ctx.set_header("X-Stack", ctx.get_header("X-Stack") + @label)
+    nxt.call
+  end
+end
+
+module SampleCSP
+  include Mountain::Middleware
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    ctx.set_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-abc'")
+    nxt.call
+  end
+end
+
+module ProbeView
+  include Mountain::View
+
+  def render(name : String) : String
+    "<p>" + h(name) + "</p>"
+  end
+end
+
+module ProbeController
+  include Mountain::Controller
+  ctx : Mountain::Context
+
+  def initialize(@ctx : Mountain::Context)
+  end
+
+  def show
+    name = @ctx.query_param("name")
+    render_html(ProbeView.new.render(name))
+  end
+end
+
+module ProbeModel
+  include Mountain::Model
+  db : Int
+  table : String
+
+  def initialize(@db : Int)
+    @table = "widgets"
+  end
+end
+
+module CallbackProbeController
+  include Mountain::Controller
+
+  def append(token : String)
+    @ctx.set_attr("events", @ctx.attr("events") + token + ",")
+  end
+
+  def configure_callbacks
+    before_action(name: "b1", handler: proc do |ctx|
+      append("b1")
+    end)
+    before_action(only: "act", name: "b_only", handler: proc do |ctx|
+      append("b_only")
+    end)
+    before_action(except: "act", name: "b_except", handler: proc do |ctx|
+      append("b_except")
+    end)
+    prepend_before_action(name: "b_pre", handler: proc do |ctx|
+      append("b_pre")
+    end)
+    before_action(if_condition: proc do |ctx|
+      ctx.query_param("flag") == "1"
+    end, name : "b_if", handler : proc do |ctx|
+      append("b_if")
+    end)
+    before_action(unless_condition: proc do |ctx|
+      ctx.query_param("no") == "1"
+    end, name : "b_unless", handler : proc do |ctx|
+      append("b_unless")
+    end)
+    before_action(name: "b_skip", handler: proc do |ctx|
+      append("b_skip")
+    end)
+    skip_before_action("b_skip")
+    around_action(name: "a1", handler: proc do |ctx, nxt|
+      append("a1_before")
+      nxt.call
+      append("a1_after")
+    end)
+    around_action(name: "a2", handler: proc do |ctx, nxt|
+      append("a2_before")
+      nxt.call
+      append("a2_after")
+    end)
+    after_action(name: "af1", handler: proc do |ctx|
+      append("af1")
+    end)
+    after_action(name: "af2", handler: proc do |ctx|
+      append("af2")
+    end)
+    after_action(name: "af_skip", handler: proc do |ctx|
+      append("af_skip")
+    end)
+    skip_after_action("af_skip")
+    before_action(name: "b_preskip", handler: proc do |ctx|
+      append("b_preskip")
+    end)
+    skip_before_action("b_preskip", only: "other")
+  end
+
+  def act : String
+    append("action")
+    ""
+  end
+
+  def other : String
+    append("other")
+    ""
+  end
+end
+
+module HaltCallbackController
+  include Mountain::Controller
+
+  def configure_callbacks
+    before_action(handler: proc do |ctx|
+      ctx.halt(403, "stopped-by-callback")
+    end)
+    after_action(handler: proc do |ctx|
+      ctx.set_attr("after", "yes")
+    end)
+  end
+
+  def act : String
+    "action"
+  end
+end
+
+module CallbackProbeModel
+  include Mountain::Model
+
+  events : String = ""
+  halt : Bool = false
+
+  def initialize(@db : Int)
+    @table = "widgets"
+  end
+
+  def append(token : String)
+    @events = @events + token + ","
+  end
+
+  def clear_events
+    @events = ""
+  end
+
+  def configure_model_callbacks
+    before_validation(name: "bv", handler: proc do
+      append("before_validation")
+    end)
+    after_validation(name: "av", handler: proc do
+      append("after_validation")
+    end)
+    before_save(name: "bs", handler: proc do
+      append("before_save")
+    end)
+    after_save(name: "as", handler: proc do
+      append("after_save")
+    end)
+    around_save(name: "ars", handler: proc do |nxt|
+      append("around_save_before")
+      nxt.call
+      append("around_save_after")
+    end)
+    before_create(name: "bc", handler: proc do
+      append("before_create")
+    end)
+    after_create(name: "ac", handler: proc do
+      append("after_create")
+    end)
+    around_create(name: "arc", handler: proc do |nxt|
+      append("around_create_before")
+      nxt.call
+      append("around_create_after")
+    end)
+    before_update(name: "bu", handler: proc do
+      append("before_update")
+    end)
+    after_update(name: "au", handler: proc do
+      append("after_update")
+    end)
+    around_update(name: "aru", handler: proc do |nxt|
+      append("around_update_before")
+      nxt.call
+      append("around_update_after")
+    end)
+    before_destroy(name: "bd", handler: proc do
+      append("before_destroy")
+    end)
+    after_destroy(name: "ad", handler: proc do
+      append("after_destroy")
+    end)
+    around_destroy(name: "ard", handler: proc do |nxt|
+      append("around_destroy_before")
+      nxt.call
+      append("around_destroy_after")
+    end)
+    after_commit(name: "commit_save", on: "create,update", handler: proc do
+      append("after_commit")
+    end)
+    after_commit(name: "commit_destroy", on: "destroy", handler: proc do
+      append("after_commit_destroy")
+    end)
+    after_save(if_condition: proc do
+      @events.contains("before_save")
+    end, name : "cond", handler : proc do
+      append("cond_save")
+    end)
+    before_save(name: "skipped", handler: proc do
+      append("skipped")
+    end)
+    skip_before_save("skipped")
+    before_create(if_condition: proc do
+      @halt
+    end, name : "halt", handler : proc do
+      halt_callbacks
+    end)
+  end
+end
+
+module ResourceView
+  include Mountain::Renderable
+
+  def render : String
+    "resource-view"
+  end
+end
+
+module WidgetsResourceController
+  include Mountain::Controller
+  include Mountain::ResourceActions
+  ctx : Mountain::Context
+
+  def initialize(@ctx : Mountain::Context)
+  end
+
+  def index : String
+    render_text("items")
+  end
+
+  def show : String
+    render_text("item " + Mountain::Strings.int_to_str(id))
+  end
+
+  def new : String
+    render_text("new")
+  end
+
+  def create : String
+    redirect_to("/items", notice: "created")
+  end
+
+  def edit : String
+    head(204)
+  end
+
+  def update : String
+    render_text("updated " + Mountain::Strings.int_to_str(id))
+  end
+
+  def destroy : String
+    head(204)
+  end
+end
+
+module AccountController
+  include Mountain::Controller
+  include Mountain::ResourceActions
+  ctx : Mountain::Context
+
+  def initialize(@ctx : Mountain::Context)
+  end
+
+  def show : String
+    render_text("account")
+  end
+
+  def update : String
+    render_text("account-updated")
+  end
+end
+
+module StrongParamsController
+  include Mountain::Controller
+
+  def show : String
+    user = params.require("user")
+    permitted = user.permit(["name", "age"])
+    name = permitted.has?("name") ? permitted["name"] : ""
+    age = user.int("age", 7)
+    meta = user.group("meta").permit(["role"])
+    role = meta.has?("role") ? meta["role"] : ""
+    name + "|" + Mountain::Strings.int_to_str(age) + "|" + role
+  end
+end
+
+module TokenItemsController
+  include Mountain::Controller
+  include Mountain::ResourceActions
+
+  def show : String
+    render_text("token " + path_param("token"))
+  end
+end
+
+module RenderDslView
+  include Mountain::Renderable
+
+  name : String
+
+  def initialize(@name : String)
+  end
+
+  def render : String
+    "<p>" + Mountain::HTML.esc(@name) + "</p>"
+  end
+end
+
+module RenderDslController
+  include Mountain::Controller
+
+  ctx : Mountain::Context
+
+  def initialize(@ctx : Mountain::Context)
+  end
+
+  def show : Mountain::Renderable
+    RenderDslView.new(query_param("name"))
+  end
+
+  def custom : String
+    render text : 'Saved', status : :see_other
+  end
+
+  def custom_html : String
+    render html : "<strong>custom-html</strong>", status : :accepted
+  end
+end
+
+module IncludedProfileView
+  include Mountain::View
+
+  def show : String
+    "<em>" + h(query_param("name")) + "</em>"
+  end
+end
+
+module IncludedProfileController
+  include Mountain::Controller
+  include IncludedProfileView
+
+  def custom : String
+    render text : 'Saved', status : :see_other
+  end
+end
+
+module DslProfileView
+  include Mountain::View
+
+  def show : String
+    name = query_param("name")
+    html do |h|
+      h.doctype
+      h.html lang : "en" do
+        h.head do
+          h.meta charset : "utf-8"
+          h.title "Profile"
+        end
+        h.body do
+          h.main do
+            h.h1 "Hello, " + name
+            h.p "Escaped <text>"
+            h.div class : "card", id : "profile" do
+              h.img src : "/pic.png", alt : name
+              h.a "Details", href : "/profile/" + name
+              h.br
+              h.raw "<!-- raw -->"
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+module DslProfileController
+  include Mountain::Controller
+  include DslProfileView
+end
+
+module BadgePartial
+  include Mountain::HTML::Partial
+
+  label : String
+
+  def initialize(@label : String)
+  end
+
+  def render_partial(builder : Mountain::HTML::Builder) : Void
+    builder.span @label, class : "badge"
+  end
+end
+
+module CardPartial
+  include Mountain::HTML::Partial
+
+  label : String
+
+  def initialize(@label : String)
+  end
+
+  def render_partial(builder : Mountain::HTML::Builder) : Void
+    builder.div class : "card" do
+      builder.partial(BadgePartial.new(@label))
+    end
+  end
+end
+
+module SpecLayout
+  include Mountain::View
+  include Mountain::Layout
+
+  def wrap(content : String, ctx : Mountain::Context) : String
+    return content unless ctx.path.starts_with("/layout")
+
+    title = ctx.attr("page_title")
+    title = "Default title" if title == ""
+    html do |h|
+      h.doctype
+      h.html lang : "en" do
+        h.head do
+          h.meta charset : "utf-8"
+          h.title title
+        end
+        h.body do
+          h.header do
+            h.a "Home", href : "/"
+          end
+          h.main do
+            h.raw content
+          end
+          h.footer do
+            h.text "Footer"
+          end
+        end
+      end
+    end
+  end
+end
+
+module LayoutProfileView
+  include Mountain::View
+
+  def show : String
+    set_context_attr("page_title", "Layout Page")
+    fragment do |h|
+      h.h1 "Layout body"
+      h.partial(CardPartial.new(query_param("name")))
+    end
+  end
+end
+
+module LayoutProfileController
+  include Mountain::Controller
+  include LayoutProfileView
+end
+
+module PdfFormat
+  include Mountain::Format
+
+  def symbol : Symbol
+    :pdf
+  end
+
+  def name : String
+    "pdf"
+  end
+
+  def content_type : String
+    "application/pdf"
+  end
+
+  def extension : String
+    "pdf"
+  end
+end
+
+module FormatsController
+  include Mountain::Controller
+
+  def show : String
+    name = query_param("name")
+    respond_to do |fmt|
+      fmt.on(:html) do
+        Mountain::HTML.render do |h|
+          h.p "html:" + name
+        end
+      end
+      fmt.on(:json) do
+        obj = Std::Json.object_new
+        Std::Json.object_set(obj, "name", Std::Json.from_string(name))
+        Std::Json.stringify(obj)
+      end
+      fmt.on(:text) do
+        "plain:" + name
+      end
+      fmt.on(:csv) do
+        "name\n" + name
+      end
+      fmt.on(:pdf) do
+        "%PDF-" + name
+      end
+    end
+  end
+
+  def download : String
+    render_format(format, "download:" + query_param("name"), :created)
+  end
+end
+
+app = Mountain::Application.new
+app.configure(root)
+app.register_format(PdfFormat.new)
+app.layout(SpecLayout.new)
+app.use(AddHeader.new)
+app.static(root + "/public")
+spec_i18n = app.i18n
+app.use(Mountain::I18nMiddleware.new(spec_i18n))
+app.use(FastCacheProbe.new)
+app.use(Mountain::PageCache.new("mtspec|"))
+app.middleware.use(StackOrderMiddleware.new("B"), "stack_b")
+app.middleware.insert_before("stack_b", StackOrderMiddleware.new("A"), "stack_a")
+app.middleware.insert_after("stack_b", StackOrderMiddleware.new("C"), "stack_c")
+app.middleware.swap("stack_c", StackOrderMiddleware.new("D"), "stack_d")
+app.middleware.delete("stack_a")
+
+csp_policy = Mountain::CSP.new(false)
+csp_policy.default_src("'self'")
+csp_policy.script_src("'self'")
+csp_policy.style_src("'self' 'unsafe-inline'")
+csp_policy.with_nonce("script-src")
+app.csp(csp_policy)
+app.enable_http2(true)
+
+app.get("/") do |ctx|
+  ctx.html("home")
+end
+
+app.get("/mvc") do |ctx|
+  ProbeController.new(ctx).show
+end
+
+app.get("/view") do |ctx|
+  ctx.html(ResourceView.new.render)
+end
+
+items_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+  WidgetsResourceController.new(ctx)
+end
+app.resources("/items", items_factory)
+account_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+  AccountController.new(ctx)
+end
+app.resource("/account", account_factory, "show,update")
+token_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+  TokenItemsController.new(ctx)
+end
+app.resources("/tokens", token_factory, "show", "", "token")
+
+filtered = app.scope("/filtered")
+filtered.before_action do |ctx|
+  ctx.set_attr("filtered", "yes")
+end
+filtered.get("/check") do |ctx|
+  "filter:" + ctx.attr("filtered")
+end
+
+app.post("/strong-params") do |ctx|
+  StrongParamsController.new(ctx).show
+end
+
+app.get("/model") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    model = ProbeModel.new(res.value)
+    ctx.text("widgets=" + model.scalar("select count(*) from widgets"))
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/callbacks/:kind") do |ctx|
+  c = CallbackProbeController.new(ctx)
+  kind = ctx.path_param("kind")
+  if kind == "other"
+    c.run_action_callbacks(ctx, "other", proc do
+      c.other
+    end)
+  else
+    c.run_action_callbacks(ctx, "act", proc do
+      c.act
+    end)
+  end
+  ctx.text(ctx.attr("events"))
+end
+
+app.get("/callbacks-halt") do |ctx|
+  c = HaltCallbackController.new(ctx)
+  c.run_action_callbacks(ctx, "act", proc do
+    c.act
+  end)
+end
+
+app.get("/model-callbacks") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    m = CallbackProbeModel.new(res.value)
+    id = m.create_attributes({"name" => "cb"})
+    created = m.events
+    m.clear_events
+    ok = m.update_attributes_with_callbacks(id, {"name" => "cb2"})
+    updated = m.events
+    m.clear_events
+    ok2 = m.destroy_record(id)
+    destroyed = m.events
+    ctx.text(created + "|" + updated + "|" + destroyed)
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/model-callbacks-halt") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    m = CallbackProbeModel.new(res.value)
+    m.halt = true
+    id = m.create_attributes({"name" => "halted"})
+    ctx.text(Mountain::Strings.int_to_str(id) + "|" + m.events)
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/model-lib") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    m = ProbeModel.new(res.value)
+    r1 = m.find(1)
+    r2 = m.find_by("name", "b")
+    r3 = m.where("id > 0", "id desc", 1)
+    names = m.pluck("name")
+    ctx.text("a=" + Mountain::DB.get(r1, 0, 1) + "|b=" + Mountain::DB.get(r2, 0, 1) + "|last=" + Mountain::DB.get(r3, 0, 1) + "|n=" + Mountain::Strings.int_to_str(names.length) + "|s=" + names[1])
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/users/:id") do |ctx|
+  ctx.text("user " + ctx.path_param("id") + " q=" + ctx.query_param("q") + " cookie=" + ctx.cookie("a"))
+end
+
+app.patch("/users/:id") do |ctx|
+  ctx.text("patched " + ctx.path_param("id"))
+end
+
+app.post("/form") do |ctx|
+  ctx.text("name=" + ctx.form_param("name"))
+end
+
+app.delete("/method") do |ctx|
+  ctx.text("override " + ctx.effective_method + " " + ctx.method)
+end
+
+app.get("/helpers") do |ctx|
+  slug = Mountain::Strings.slugify("Привет мир")
+  escaped = Mountain::HTML.esc("<b>x</b>")
+  opt = Mountain::JSON.parse("{\"a\":\"b\"}")
+  val = Mountain::JSON.str(opt, "a")
+  ctx.text("slug=" + slug + "|esc=" + escaped + "|json=" + val)
+end
+
+app.get("/session") do |ctx|
+  fp = Mountain::Session.fingerprint("secret-hash")
+  tok = Mountain::Session.issue(7, fp, 1000, "key")
+  uid = Mountain::Session.verify(tok, fp, 1010, "key", 100)
+  bad = Mountain::Session.verify(tok, fp, 1010, "other", 100)
+  ctx.text("uid=#{uid}|bad=#{bad}")
+end
+
+app.before_routing do |ctx|
+  ctx.halt(403, "stopped") if ctx.query_param("halt") == "1"
+end
+
+app.get("/headers") do |ctx|
+  ctx.set_header("X-Replaced", "one")
+  ctx.set_header("x-replaced", "two")
+  ctx.add_header("X-Multi", "a")
+  ctx.add_header("X-Multi", "b")
+  ctx.set_cookie("sid", "abc")
+  ctx.text("in=" + ctx.request_header("X-In") + "|has=" + "#{ctx.has_header?("X-Replaced")}")
+end
+
+app.get("/gzip-probe") do |ctx|
+  ctx.html("cache-me-0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz")
+end
+
+app.get("/fast-cache-probe") do |ctx|
+  ctx.html("fast-cache-probe-body")
+end
+
+app.get_view("/dsl/view") do |ctx|
+  RenderDslController.new(ctx).show
+end
+
+app.get_html("/dsl/render") do |ctx|
+  RenderDslController.new(ctx).custom
+end
+
+app.get_html("/dsl/html") do |ctx|
+  RenderDslController.new(ctx).custom_html
+end
+
+app.get("/dsl/profile") do |ctx|
+  DslProfileController.new(ctx).show
+end
+
+app.get("/layout/profile") do |ctx|
+  LayoutProfileController.new(ctx).show
+end
+
+app.get_html_with_layout("/layout/custom", Mountain::Layouts::None.new) do |ctx|
+  LayoutProfileController.new(ctx).show
+end
+
+app.get("/formats") do |ctx|
+  FormatsController.new(ctx).show
+end
+
+app.get("/formats/download") do |ctx|
+  FormatsController.new(ctx).download
+end
+
+app.get("/string") do |ctx|
+  "get:" + ctx.query_param("name")
+end
+
+app.get("/fragment") do |ctx|
+  ctx.text(Mountain::HTML.render do |h|
+    h.cache("spec:fragment") do
+      h.span(ctx.query_param("v"))
+    end
+  end)
+end
+
+app.get("/fragment-clear") do |ctx|
+  Mountain::FragmentCache.clear("spec:")
+  ctx.text("cleared")
+end
+
+app.get("/current") do |ctx|
+  Mountain::Current.set_user(7, "user@example.com")
+  ctx.text(Mountain::Current.request_path + "|" + Mountain::Current.request_method + "|" + Mountain::Current.user_email + "|" + "#{Mountain::Current.user_id}")
+end
+
+app.post("/string") do |ctx|
+  "post:" + ctx.form_param("name")
+end
+
+app.get("/fallback/thing.txt") do |ctx|
+  ctx.text("literal:" + ctx.format.symbol.to_s)
+end
+
+app.get("/fallback/*rest") do |ctx|
+  ctx.text("wild:" + ctx.path)
+end
+
+app.get("/view/included") do |ctx|
+  IncludedProfileController.new(ctx).show
+end
+
+app.get_html("/view/custom") do |ctx|
+  IncludedProfileController.new(ctx).custom
+end
+
+app.get("/config") do |ctx|
+  ctx.text(app.app_config.get("app.name") + "|" + app.app_config.get("env_only") + "|" + "#{app.app_config.get_int("retries", 0)}")
+end
+
+app.get("/i18n") do |ctx|
+  ctx.text(ctx.locale + "|" + ctx.t("greeting") + "|" + ctx.t("missing", "fallback") + "|" + ctx.translator.translate_param(ctx.locale, "welcome", "name", "Kim"))
+end
+
+app.get("/csp") do |ctx|
+  ctx.text("csp=" + ctx.get_header("Content-Security-Policy") + "|nonce=" + ctx.attr("csp_nonce"))
+end
+
+app.get("/stack") do |ctx|
+  ctx.text("stack=" + ctx.get_header("X-Stack"))
+end
+
+app.get("/env") do |ctx|
+  ctx.text(Mountain::Environment.name + "|prod=" + "#{Mountain::Environment.production?}")
+end
+
+app.get("/database") do |ctx|
+  res = app.database_config.open
+  if res.ok?
+    ctx.text("db=" + app.database_config.database_path + "|adapter=" + app.database_config.adapter_name)
+  else
+    ctx.text("db-err=" + res.error)
+  end
+end
+
+app.get("/credentials") do |ctx|
+  creds = Mountain::Credentials.new(root)
+  ok = creds.save_json("{\"service\":{\"token\":\"secret-token\"}}")
+  fresh = Mountain::Credentials.new(root)
+  ctx.text("saved=#{ok}|token=" + fresh.dig("service.token") + "|missing=" + fresh.dig("service.missing", "none"))
+end
+
+app.get("/stream/test") do |ctx|
+  ctx.text("ok")
+end
+
+app.get("/boom") do |ctx|
+  panic("request boom")
+end
+
+app.get("/slow") do |ctx|
+  Std::Time.sleep_ms(500)
+  ctx.text("slow")
+end
+
+app.sse("/sse-boom") do |stream|
+  stream.comment("before")
+  panic("sse boom")
+end
+
+app.sse("/events") do |stream|
+  stream.comment("hello")
+  stream.write("one")
+  Std::Time.sleep_ms(20)
+  stream.event("tick", "two")
+  stream.close
+end
+
+app.websocket("/ws") do |ws|
+  msg = ws.receive
+  ws.send_text("echo:" + msg)
+  ws.close(1000, "bye")
+end
+
+app.run(18_045)
