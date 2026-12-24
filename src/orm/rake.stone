@@ -48,10 +48,15 @@ module Mountain::Rake
     false
   end
 
-  # Arguments passed after the task name, e.g. app rake db:import path.
+  # Arguments passed after the task name, e.g. app rake db:import path or
+  # app db:import path.
   def self.arguments(argv : Array(String) = Std::Env.args) : Array(String)
     out : Array(String) = []
-    i = 3
+    start = 2
+    if argv.length > 1 && (argv[1] == "rake" || argv[1] == "task" || argv[1] == "tasks")
+      start = 3
+    end
+    i = start
     while i < argv.length
       out.push(argv[i])
       i = i + 1

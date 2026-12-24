@@ -541,6 +541,93 @@ describe "mountain" do
     unknown = MountainSpecHelper.run(MountainSpecHelper.quote(bin) + " rake missing:task")
     expect(unknown.status).not_to eq(0)
     expect(unknown.output).to contain("Unknown task")
+    direct = MountainSpecHelper.run(MountainSpecHelper.quote(bin) + " demo:hello")
+    expect(direct.status).to eq(0)
+    expect(direct.output).to contain("hello from task")
+  end
+
+  it "edits and reads Rails-style encrypted credentials from the CLI" do
+    bin = state.tmp + "/app"
+    cli_root = state.tmp + "/cli_credentials"
+    MountainSpecHelper.mkdirs(cli_root + "/config")
+    editor = cli_root + "/editor.sh"
+    MountainSpecHelper.write(editor, "#!/bin/sh\ncat > \"$1\" <<'YAML'\nservice:\n  token: cli-token\nsecret_key_base: cli-secret\nYAML\n")
+    MountainSpecHelper.run("chmod +x " + MountainSpecHelper.quote(editor))
+    env = "MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(cli_root) + " EDITOR=" + MountainSpecHelper.quote(editor)
+    edit = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(cli_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " credentials:edit -e development")
+    expect(edit.status).to eq(0)
+    expect(edit.output).to contain("Updated credentials")
+    encrypted = MountainSpecHelper.read(cli_root + "/config/credentials/development.yml.enc")
+    expect(encrypted).to contain("nonce")
+    expect(encrypted).to_not contain("cli-token")
+    mode = MountainSpecHelper.run("stat -c %a " + MountainSpecHelper.quote(cli_root + "/config/credentials/development.key"))
+    expect(mode.output.strip).to eq("600")
+    show = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(cli_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " credentials:show -e development")
+    expect(show.status).to eq(0)
+    expect(show.output).to contain("service:")
+    expect(show.output).to contain("cli-token")
+    get = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(cli_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " credentials:get service.token -e development")
+    expect(get.status).to eq(0)
+    expect(get.output.strip).to eq("cli-token")
+  end
+
+  it "generates migrations, models, controllers, and scaffolds from the CLI" do
+    bin = state.tmp + "/app"
+    gen_root = state.tmp + "/cli_generators"
+    MountainSpecHelper.mkdirs(gen_root)
+    env = "MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(gen_root)
+    model = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(gen_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " generate model BlogPost title:string published:boolean user:references --no-timestamps")
+    expect(model.status).to eq(0)
+    model_text = MountainSpecHelper.read(gen_root + "/src/models/blog_post.stone")
+    expect(model_text).to contain("module BlogPost")
+    expect(model_text).to contain("table \"blog_posts\"")
+    expect(model_text).to contain("published : Bool = false")
+    expect(model_text).to contain("user_id : Int = 0")
+    mig = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(gen_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " generate migration AddSlugToBlogPosts slug:string")
+    expect(mig.status).to eq(0)
+    mig_text = MountainSpecHelper.run("cat " + MountainSpecHelper.quote(gen_root + "/db/migrate") + "/*.stone").output
+    expect(mig_text).to contain("create_table :blog_posts do |t|")
+    expect(mig_text).to contain("t.references :user")
+    expect(mig_text).to contain("add_column :blog_posts, :slug, :string")
+    ctrl = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(gen_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " generate controller Admin/Articles index show")
+    expect(ctrl.status).to eq(0)
+    ctrl_text = MountainSpecHelper.read(gen_root + "/src/controllers/admin/articles_controller.stone")
+    expect(ctrl_text).to contain("module Admin::ArticlesController")
+    expect(ctrl_text).to contain("def index")
+    expect(ctrl_text).to contain("def show")
+    scaffold = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(gen_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " generate scaffold Product name:string price:float")
+    expect(scaffold.status).to eq(0)
+    expect(MountainSpecHelper.read(gen_root + "/src/models/product.stone")).to contain("module Product")
+    expect(MountainSpecHelper.read(gen_root + "/src/controllers/product_controller.stone")).to contain("def destroy")
+    abs_root = MountainSpecHelper.root
+    abs_root = Std::Fs.capture("pwd").strip if abs_root == "."
+    check = gen_root + "/check_generated.stone"
+    check_src = "require \"" + abs_root + "/src/mountain\"\n"
+    check_src = check_src + "require \"" + gen_root + "/src/models/blog_post.stone\"\n"
+    check_src = check_src + "require \"" + gen_root + "/src/models/product.stone\"\n"
+    check_src = check_src + "require \"" + gen_root + "/src/controllers/admin/articles_controller.stone\"\n"
+    check_src = check_src + "require \"" + gen_root + "/src/controllers/product_controller.stone\"\n"
+    check_src = check_src + "require \"" + gen_root + "/db/migrate\"\n"
+    check_src = check_src + "puts \"ok\"\n"
+    MountainSpecHelper.write(check, check_src)
+    compiled = MountainSpecHelper.run(MountainSpecHelper.quote(MountainSpecHelper.stonec) + " --check " + MountainSpecHelper.quote(check))
+    expect(compiled.status).to eq(0)
+  end
+
+  it "runs Rails-like database commands from the CLI" do
+    bin = state.tmp + "/app"
+    db_root = state.tmp + "/cli_database"
+    MountainSpecHelper.mkdirs(db_root + "/config")
+    MountainSpecHelper.write(db_root + "/config/database.yml", "development:\n  primary:\n    adapter: sqlite3\n    database: " + db_root + "/dev.sqlite3\n")
+    env = "MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(db_root)
+    migrated = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(db_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " db:migrate")
+    expect(migrated.status).to eq(0)
+    expect(migrated.output).to contain("migrated")
+    status = MountainSpecHelper.run("cd " + MountainSpecHelper.quote(db_root) + " && " + env + " " + MountainSpecHelper.quote(bin) + " db:status")
+    expect(status.status).to eq(0)
+    expect(status.output).to contain("pending=none")
+    table = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(db_root + "/dev.sqlite3") + " \"select count(*) from sqlite_master where type='table' and name='inferred_things'\"").output.strip
+    expect(table).to eq("1")
   end
 
   it "loads Rails-like migration files and syncs schema on rollback" do

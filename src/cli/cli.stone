@@ -1,0 +1,139 @@
+# Rails-like command dispatcher for compiled Mountain applications.
+#
+# Application entry point:
+#   if Mountain::CLI.command?(Std::Env.args)
+#     Mountain::CLI.run_argv(Std::Env.args, ".")
+#     Std::Process.exit_current("normal")
+#   else
+#     app.run(3000)
+#   end
+module Mountain::CLI
+
+  def self.tail(argv : Array(String), start : Int) : Array(String)
+    out = Array(String).new(0, "")
+    i = start
+    while i < argv.length
+      out.push(argv[i])
+      i = i + 1
+    end
+    out
+  end
+
+  def self.help : String
+    "Usage: mountain <command> [args]\n\nCommands:\n  db:migrate | db:rollback | db:seed | db:setup\n  db:schema:dump | db:schema:load | db:status\n  credentials:edit [-e ENV]\n  credentials:show [-e ENV]\n  credentials:get KEY [-e ENV]\n  generate migration|model|controller|scaffold ...\n  rake [task]\n"
+  end
+
+  def self.command?(argv : Array(String)) : Bool
+    return false if argv.length < 2
+
+    c = argv[1]
+    return true if c == "help" || c == "-h" || c == "--help"
+
+    return true if c == "rake" || c == "task" || c == "tasks"
+
+    return true if c == "generate" || c == "g"
+
+    return true if c.starts_with("credentials:")
+
+    return true if c.starts_with("db:")
+
+    Mountain::Rake.has_task?(c)
+  end
+
+  def self.configure_database(root : String) : Bool
+    cfg = Mountain::DatabaseConfig.new(root, Mountain::Environment.name)
+    res = cfg.open
+    if res.err?
+      puts "Cannot open database " + cfg.database_path + ": " + res.error
+      return false
+    end
+    Std::App.configure(res.value, root)
+    Mountain::ORM.configure(res.value)
+    true
+  end
+
+  def self.db_command(command : String, args : Array(String), root : String) : Bool
+    unless Mountain::CLI.configure_database(root)
+      return false
+    end
+    if command == "db:migrate" || command == "db:prepare"
+      ok = Mountain::DatabaseTasks.migrate
+      puts ok ? "migrated" : "migration failed"
+      return ok
+    end
+    if command == "db:rollback"
+      steps = 1
+      steps = args[0].to_i if args.length > 0 && args[0].to_i > 0
+      ok = Mountain::DatabaseTasks.rollback(steps)
+      puts ok ? "rolled back #{steps}" : "rollback failed"
+      return ok
+    end
+    if command == "db:seed"
+      ok = Mountain::DatabaseTasks.seed
+      puts ok ? "seeded" : "seed failed"
+      return ok
+    end
+    if command == "db:setup"
+      ok = Mountain::DatabaseTasks.setup
+      puts ok ? "setup complete" : "setup failed"
+      return ok
+    end
+    if command == "db:schema:dump"
+      ok = Mountain::DatabaseTasks.dump_default_schema
+      puts ok ? "schema dumped" : "schema dump failed"
+      return ok
+    end
+    if command == "db:schema:load"
+      ok = Mountain::DatabaseTasks.schema_load
+      puts ok ? "schema loaded" : "schema load failed"
+      return ok
+    end
+    if command == "db:status"
+      puts "current=" + Mountain::Migrator.current_version
+      pending = Mountain::Migrator.pending
+      if pending.length == 0
+        puts "pending=none"
+      else
+        text = ""
+        i = 0
+        while i < pending.length
+          text = text + "," if i > 0
+          text = text + pending[i]
+          i = i + 1
+        end
+        puts "pending=" + text
+      end
+      return true
+    end
+    puts "Unknown database command '" + command + "'"
+    false
+  end
+
+  def self.run_argv(argv : Array(String), root : String = ".") : Bool
+    return false if argv.length < 2
+
+    command = argv[1]
+    args = Mountain::CLI.tail(argv, 2)
+    if command == "help" || command == "-h" || command == "--help"
+      puts Mountain::CLI.help
+      return true
+    end
+    if command == "rake" || command == "task" || command == "tasks"
+      return Mountain::Rake.run_argv(argv)
+    end
+    if command == "generate" || command == "g"
+      return Mountain::CLITasks::Generators.run(args, root)
+    end
+    if command.starts_with("credentials:")
+      return Mountain::CLITasks::Credentials.run(command, args, root)
+    end
+    if Mountain::Rake.has_task?(command)
+      return Mountain::Rake.run(command)
+    end
+    if command.starts_with("db:")
+      return Mountain::CLI.db_command(command, args, root)
+    end
+    puts "Unknown command '" + command + "'\n" + Mountain::CLI.help
+    false
+  end
+end

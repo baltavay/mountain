@@ -1,0 +1,226 @@
+# Shared helpers for Mountain CLI commands and generators.
+module Mountain::CLITasks::Support
+
+  def self.shell_quote(s : String) : String
+    out = "'"
+    i = 0
+    while i < s.length
+      if s.byte_at(i) == 39
+        out = out + "'\\''"
+      else
+        out = out + s.substring(i, 1)
+      end
+      i = i + 1
+    end
+    out + "'"
+  end
+
+  def self.dirname(path : String) : String
+    i = path.length - 1
+    while i >= 0
+      if path.byte_at(i) == 47
+        return "/" if i == 0
+
+        return path.substring(0, i)
+      end
+      i = i - 1
+    end
+    "."
+  end
+
+  def self.writes_ok(path : String, content : String) : Bool
+    dir = Mountain::CLITasks::Support.dirname(path)
+    mr = Std::Fs.mkdirs(dir)
+    return false if mr.err?
+
+    wr = Std::Fs.write(path, content)
+    wr.ok?
+  end
+
+  def self.create_file(path : String, content : String, root : String = ".") : Bool
+    full = path
+    unless full.starts_with("/")
+      if root == "" || root == "."
+        full = path
+      else
+        full = root + "/" + path
+      end
+    end
+    if Std::Fs.exists(full)
+      puts "exist   " + path
+      return false
+    end
+    unless Mountain::CLITasks::Support.writes_ok(full, content)
+      puts "error   " + path
+      return false
+    end
+    puts "create  " + path
+    true
+  end
+
+  def self.path_join(root : String, rel : String) : String
+    return rel if root == "" || root == "."
+
+    root + "/" + rel
+  end
+
+  def self.upper_char(ch : String) : String
+    return ch if ch.length == 0
+
+    c = ch.byte_at(0)
+    return ch unless c >= 97 && c <= 122
+
+    lower = "abcdefghijklmnopqrstuvwxyz"
+    upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    pos = c - 97
+    upper.substring(pos, 1)
+  end
+
+  def self.camel_word(word : String) : String
+    return "" if word == ""
+
+    Mountain::CLITasks::Support.upper_char(word.substring(0, 1)) + word.substring(1, word.length - 1)
+  end
+
+  def self.slash_parts(name : String) : Array(String)
+    out = Array(String).new(0, "")
+    rest = name.strip
+    while rest.starts_with("/")
+      rest = rest.substring(1, rest.length - 1)
+    end
+    while rest != ""
+      idx = rest.index_of("/")
+      if idx < 0
+        out.push(rest) if rest != ""
+        rest = ""
+      else
+        part = rest.substring(0, idx)
+        out.push(part) if part != ""
+        rest = rest.substring(idx + 1, rest.length - idx - 1)
+      end
+    end
+    out
+  end
+
+  # Splits an identifier into lowercase words on `_`, `-`, `/`, `:` and camel
+  # case boundaries.
+  def self.words(name : String) : Array(String)
+    out = Array(String).new(0, "")
+    cur = ""
+    i = 0
+    while i < name.length
+      c = name.byte_at(i)
+      if c == 95 || c == 45 || c == 47 || c == 32 || c == 58
+        if cur != ""
+          out.push(cur.downcase)
+          cur = ""
+        end
+      elsif c >= 65 && c <= 90
+        if cur != ""
+          out.push(cur.downcase)
+          cur = ""
+        end
+        cur = cur + Mountain::CLITasks::Support.upper_char(name.substring(i, 1)).downcase
+      else
+        cur = cur + name.substring(i, 1)
+      end
+      i = i + 1
+    end
+    out.push(cur.downcase) if cur != ""
+    out
+  end
+
+  def self.snake_segment(name : String) : String
+    parts = Mountain::CLITasks::Support.words(name)
+    out = ""
+    i = 0
+    while i < parts.length
+      out = out + "_" if i > 0
+      out = out + parts[i]
+      i = i + 1
+    end
+    out
+  end
+
+  def self.snake_path(name : String) : String
+    segs = Mountain::CLITasks::Support.slash_parts(name)
+    out = ""
+    i = 0
+    while i < segs.length
+      out = out + "/" if i > 0
+      out = out + Mountain::CLITasks::Support.snake_segment(segs[i])
+      i = i + 1
+    end
+    out
+  end
+
+  def self.snake_all(name : String) : String
+    snake_path = Mountain::CLITasks::Support.snake_path(name)
+    out = ""
+    i = 0
+    while i < snake_path.length
+      c = snake_path.byte_at(i)
+      out = out + "_" if c == 47
+      out = out + snake_path.substring(i, 1) if c != 47
+      i = i + 1
+    end
+    out
+  end
+
+  def self.camel_segment(name : String) : String
+    parts = Mountain::CLITasks::Support.words(name)
+    out = ""
+    i = 0
+    while i < parts.length
+      out = out + Mountain::CLITasks::Support.camel_word(parts[i])
+      i = i + 1
+    end
+    out
+  end
+
+  def self.module_name(name : String) : String
+    segs = Mountain::CLITasks::Support.slash_parts(name)
+    out = ""
+    i = 0
+    while i < segs.length
+      out = out + "::" if i > 0
+      out = out + Mountain::CLITasks::Support.camel_segment(segs[i])
+      i = i + 1
+    end
+    out
+  end
+
+  def self.pluralize_snake(name : String) : String
+    if name.ends_with("y") && name.length > 1
+      return name.substring(0, name.length - 1) + "ies"
+    end
+    return name if name.ends_with("s")
+
+    if name.ends_with("x") || name.ends_with("z") || name.ends_with("ch") || name.ends_with("sh")
+      return name + "es"
+    end
+    name + "s"
+  end
+
+  def self.timestamp : String
+    v = Std::Fs.capture("date +%Y%m%d%H%M%S").strip
+    return "20260101000000" if v == ""
+
+    v
+  end
+
+  def self.option_value(args : Array(String), index : Int, name : String) : String
+    return "" if index < 0 || index >= args.length
+
+    a = args[index]
+    if a == name
+      return args[index + 1] if index + 1 < args.length
+
+      return ""
+    end
+    prefix = name + "="
+    return a.substring(prefix.length, a.length - prefix.length) if a.starts_with(prefix)
+
+    ""
+  end
+end

@@ -1506,8 +1506,11 @@ module Tasks::Demo
   end
 end
 
-if Mountain::Rake.command?(Std::Env.args)
-  Mountain::Rake.run_argv(Std::Env.args)
+if Mountain::CLI.command?(Std::Env.args)
+  ok = Mountain::CLI.run_argv(Std::Env.args, root)
+  if !ok
+    Std::Process.exit_current("abnormal")
+  end
   Std::Process.exit_current("normal")
 else
   app.run(18_045)

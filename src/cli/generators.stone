@@ -1,0 +1,327 @@
+# Rails-like generator commands:
+#   generate migration NAME [field:type ...]
+#   generate model NAME [field:type ...] [--no-timestamps] [--skip-migration]
+#   generate controller NAME [action ...]
+#   generate scaffold NAME [field:type ...] [--no-timestamps]
+module Mountain::CLITasks::Field
+  name : String
+
+  type : String
+
+  ref_name : String
+
+  def initialize(@name : String, @type : String, @ref_name : String)
+  end
+end
+
+module Mountain::CLITasks::Generators
+
+  def self.usage : String
+    "Usage:\n  generate migration NAME [field:type ...]\n  generate model NAME [field:type ...]\n  generate controller NAME [action ...]\n  generate scaffold NAME [field:type ...]\n"
+  end
+
+  def self.flag?(args : Array(String), flag : String) : Bool
+    i = 0
+    while i < args.length
+      return true if args[i] == flag
+
+      i = i + 1
+    end
+    false
+  end
+
+  def self.first_name(args : Array(String)) : String
+    i = 0
+    while i < args.length
+      a = args[i]
+      return a if !a.starts_with("-")
+
+      i = i + 1
+    end
+    ""
+  end
+
+  def self.args_after_name(args : Array(String)) : Array(String)
+    out = Array(String).new(0, "")
+    seen = false
+    i = 0
+    while i < args.length
+      a = args[i]
+      if !a.starts_with("-")
+        if seen
+          out.push(a)
+        else
+          seen = true
+        end
+      end
+      i = i + 1
+    end
+    out
+  end
+
+  def self.parse_fields(args : Array(String)) : Array(Mountain::CLITasks::Field)
+    out : Array(Mountain::CLITasks::Field) = []
+    i = 0
+    while i < args.length
+      a = args[i]
+      if !a.starts_with("-")
+        raw = a
+        typ = "string"
+        colon = a.index_of(":")
+        if colon > 0
+          raw = a.substring(0, colon)
+          typ = a.substring(colon + 1, a.length - colon - 1).downcase
+          typ = "string" if typ == ""
+        end
+        name = Mountain::CLITasks::Support.snake_segment(raw)
+        ref_name = ""
+        if typ == "references" || typ == "belongs_to" || typ == "reference"
+          ref_name = name
+          name = name + "_id"
+          typ = "references"
+        end
+        out.push(Mountain::CLITasks::Field.new(name, typ, ref_name)) if name != ""
+      end
+      i = i + 1
+    end
+    out
+  end
+
+  def self.stone_type(typ : String) : String
+    t = typ.downcase
+    return "Int" if t == "integer" || t == "bigint" || t == "int" || t == "references"
+
+    return "Bool" if t == "boolean" || t == "bool"
+
+    return "Float" if t == "float" || t == "decimal" || t == "real"
+
+    "String"
+  end
+
+  def self.default_literal(typ : String) : String
+    st = Mountain::CLITasks::Generators.stone_type(typ)
+    return "0" if st == "Int"
+
+    return "false" if st == "Bool"
+
+    return "0.0" if st == "Float"
+
+    "\"\""
+  end
+
+  def self.migration_type(typ : String) : String
+    t = typ.downcase
+    if t == "references"
+      return "references"
+    end
+    return "json" if t == "jsonb"
+
+    valid = ["string", "text", "integer", "bigint", "boolean", "float", "decimal", "datetime", "timestamp", "date", "time", "json", "binary"]
+    i = 0
+    while i < valid.length
+      return t if valid[i] == t
+
+      i = i + 1
+    end
+    "string"
+  end
+
+  def self.model_content(module_name : String, table : String,
+    fields : Array(Mountain::CLITasks::Field), timestamps : Bool) : String
+    out = "module " + module_name + "\n"
+    out = out + "  include Mountain::Record\n"
+    out = out + "  table \"" + table + "\"\n\n"
+    out = out + "  id : Int = 0\n"
+    fields.each do |field|
+      out = out + "  " + field.name + " : " + Mountain::CLITasks::Generators.stone_type(field.type)
+      out = out + " = " + Mountain::CLITasks::Generators.default_literal(field.type) + "\n"
+    end
+    if timestamps
+      out = out + "  created_at : String = \"\"\n"
+      out = out + "  updated_at : String = \"\"\n"
+    end
+    out + "end\n"
+  end
+
+  def self.create_migration_content(module_name : String, table : String,
+    fields : Array(Mountain::CLITasks::Field), timestamps : Bool) : String
+    out = "module " + module_name + "\n"
+    out = out + "  def change\n"
+    out = out + "    create_table :" + table + " do |t|\n"
+    fields.each do |field|
+      if field.type == "references"
+        out = out + "      t.references :" + field.ref_name + "\n"
+      else
+        out = out + "      t." + Mountain::CLITasks::Generators.migration_type(field.type) + " :" + field.name + "\n"
+      end
+    end
+    if timestamps
+      out = out + "      t.timestamps\n"
+    end
+    out = out + "    end\n"
+    out + "  end\nend\n"
+  end
+
+  def self.generic_migration_content(module_name : String) : String
+    "module " + module_name + "\n  def change\n  end\nend\n"
+  end
+
+  def self.add_columns_content(module_name : String, table : String, field_name : String,
+    fields : Array(Mountain::CLITasks::Field)) : String
+    out = "module " + module_name + "\n  def change\n"
+    if fields.length > 0
+      fields.each do |field|
+        fd = field.name
+        ft = Mountain::CLITasks::Generators.migration_type(field.type)
+        if field.type == "references"
+          out = out + "    add_reference :" + table + ", :" + field.ref_name + "\n"
+        else
+          out = out + "    add_column :" + table + ", :" + fd + ", :" + ft + "\n"
+        end
+      end
+    else
+      out = out + "    add_column :" + table + ", :" + field_name + ", :string\n"
+    end
+    out + "  end\nend\n"
+  end
+
+  def self.migration_content(name : String, fields : Array(Mountain::CLITasks::Field),
+    timestamps : Bool) : String
+    snake = Mountain::CLITasks::Support.snake_segment(name)
+    module_name = Mountain::CLITasks::Support.module_name(name)
+    if snake.starts_with("create_") && snake.length > 7
+      table = snake.substring(7, snake.length - 7)
+      return Mountain::CLITasks::Generators.create_migration_content(module_name, table, fields, timestamps)
+    end
+    if snake.starts_with("add_") && snake.length > 4
+      idx = snake.index_of("_to_")
+      if idx > 4
+        field_part = snake.substring(4, idx - 4)
+        table = snake.substring(idx + 4, snake.length - idx - 4)
+        return Mountain::CLITasks::Generators.add_columns_content(module_name, table, field_part, fields)
+      end
+    end
+    Mountain::CLITasks::Generators.generic_migration_content(module_name)
+  end
+
+  def self.write_migration(name : String, content : String, root : String) : Bool
+    version = Mountain::CLITasks::Support.timestamp
+    dir = Mountain::CLITasks::Support.path_join(root, "db/migrate")
+    entries = Std::Fs.list(dir)
+    guard = 0
+    while guard < 1000 && entries.contains(version + "_")
+      n = version.to_i + 1
+      version = "#{n}"
+      guard = guard + 1
+    end
+    file = version + "_" + Mountain::CLITasks::Support.snake_segment(name) + ".stone"
+    Mountain::CLITasks::Support.create_file("db/migrate/" + file, content, root)
+  end
+
+  def self.controller_content(module_name : String, actions : Array(String)) : String
+    out = "module " + module_name + "\n"
+    out = out + "  include Mountain::Controller\n"
+    actions.each do |action|
+      act = Mountain::CLITasks::Support.snake_segment(action)
+      next if act == ""
+
+      out = out + "\n  def " + act + "\n"
+      out = out + "    render_text(\"" + module_name + "#" + act + "\")\n"
+      out = out + "  end\n"
+    end
+    out + "end\n"
+  end
+
+  def self.run_migration(args : Array(String), root : String) : Bool
+    name = Mountain::CLITasks::Generators.first_name(args)
+    if name == ""
+      puts Mountain::CLITasks::Generators.usage
+      return false
+    end
+    fields = Mountain::CLITasks::Generators.parse_fields(Mountain::CLITasks::Generators.args_after_name(args))
+    timestamps = !Mountain::CLITasks::Generators.flag?(args, "--no-timestamps")
+    content = Mountain::CLITasks::Generators.migration_content(name, fields, timestamps)
+    Mountain::CLITasks::Generators.write_migration(name, content, root)
+  end
+
+  def self.run_model(name : String, args : Array(String), root : String) : Bool
+    fields = Mountain::CLITasks::Generators.parse_fields(Mountain::CLITasks::Generators.args_after_name(args))
+    timestamps = !Mountain::CLITasks::Generators.flag?(args, "--no-timestamps")
+    table = Mountain::CLITasks::Support.pluralize_snake(Mountain::CLITasks::Support.snake_all(name))
+    module_name = Mountain::CLITasks::Support.module_name(name)
+    model_path = "src/models/" + Mountain::CLITasks::Support.snake_path(name) + ".stone"
+    model = Mountain::CLITasks::Generators.model_content(module_name, table, fields, timestamps)
+    return false unless Mountain::CLITasks::Support.create_file(model_path, model, root)
+
+    unless Mountain::CLITasks::Generators.flag?(args, "--skip-migration")
+      mig_name = "create_" + table
+      mig = Mountain::CLITasks::Generators.create_migration_content(
+      Mountain::CLITasks::Support.module_name(mig_name), table, fields, timestamps)
+      return false unless Mountain::CLITasks::Generators.write_migration(mig_name, mig, root)
+    end
+    true
+  end
+
+  def self.run_controller(name : String, args : Array(String), root : String) : Bool
+    actions = Mountain::CLITasks::Generators.args_after_name(args)
+    actions.push("index") if actions.length == 0
+    module_name = Mountain::CLITasks::Support.module_name(name) + "Controller"
+    path = "src/controllers/" + Mountain::CLITasks::Support.snake_path(name) + "_controller.stone"
+    content = Mountain::CLITasks::Generators.controller_content(module_name, actions)
+    Mountain::CLITasks::Support.create_file(path, content, root)
+  end
+
+  def self.run_scaffold(name : String, args : Array(String), root : String) : Bool
+    unless Mountain::CLITasks::Generators.run_model(name, args, root)
+      return false
+    end
+    actions = ["index", "show", "new", "create", "edit", "update", "destroy"]
+    module_name = Mountain::CLITasks::Support.module_name(name) + "Controller"
+    path = "src/controllers/" + Mountain::CLITasks::Support.snake_path(name) + "_controller.stone"
+    content = Mountain::CLITasks::Generators.controller_content(module_name, actions)
+    Mountain::CLITasks::Support.create_file(path, content, root)
+  end
+
+  def self.run(args : Array(String), root : String) : Bool
+    if args.length == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help"
+      puts Mountain::CLITasks::Generators.usage
+      return args.length > 0
+    end
+    kind = args[0]
+    rest = Array(String).new(0, "")
+    i = 1
+    while i < args.length
+      rest.push(args[i])
+      i = i + 1
+    end
+    if kind == "migration" || kind == "migrate"
+      return Mountain::CLITasks::Generators.run_migration(rest, root)
+    end
+    if kind == "model"
+      name = Mountain::CLITasks::Generators.first_name(rest)
+      if name == ""
+        puts Mountain::CLITasks::Generators.usage
+        return false
+      end
+      return Mountain::CLITasks::Generators.run_model(name, rest, root)
+    end
+    if kind == "controller"
+      name = Mountain::CLITasks::Generators.first_name(rest)
+      if name == ""
+        puts Mountain::CLITasks::Generators.usage
+        return false
+      end
+      return Mountain::CLITasks::Generators.run_controller(name, rest, root)
+    end
+    if kind == "scaffold" || kind == "resource"
+      name = Mountain::CLITasks::Generators.first_name(rest)
+      if name == ""
+        puts Mountain::CLITasks::Generators.usage
+        return false
+      end
+      return Mountain::CLITasks::Generators.run_scaffold(name, rest, root)
+    end
+    puts "Unknown generator '" + kind + "'\n" + Mountain::CLITasks::Generators.usage
+    false
+  end
+end

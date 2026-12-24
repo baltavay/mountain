@@ -174,20 +174,39 @@ Mountain::DatabaseTasks.dump_schema
 Mountain::DatabaseTasks.schema_load
 ```
 
-## Tasks
+## CLI and credentials
 
 ```stone
-module Tasks::Db
-  task "db:migrate", "Run migrations" do
-    Mountain::DatabaseTasks.migrate
-  end
-end
-
-if Mountain::Rake.command?(Std::Env.args)
-  Mountain::Rake.run_argv(Std::Env.args)
+if Mountain::CLI.command?(Std::Env.args)
+  Mountain::CLI.run_argv(Std::Env.args, ".")
   Std::Process.exit_current("normal")
 else
   app.run(3004)
+end
+```
+
+```sh
+bin/mountain db:migrate
+bin/mountain credentials:edit -e development
+bin/mountain credentials:show -e development
+bin/mountain generate model Post title:string published:boolean
+bin/mountain generate migration AddSlugToPosts slug:string
+bin/mountain generate controller Admin/Posts index show
+bin/mountain generate scaffold Product name:string price:float
+bin/mountain rake list
+```
+
+Credentials use Rails layout: `config/credentials/<env>.key` (or
+`config/master.key`), `config/credentials/<env>.yml.enc`, and
+`config/credentials.yml.enc`. Set `EDITOR` for `credentials:edit`.
+
+## Tasks
+
+```stone
+module Tasks::Demo
+  task "demo:hello", "Say hello" do
+    puts "hello"
+  end
 end
 ```
 
