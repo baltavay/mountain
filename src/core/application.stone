@@ -22,7 +22,7 @@ module Mountain::Application
   # Translation catalog shared by request contexts.
   i18n : Mountain::I18n
 
-  # Application configuration loaded from `config/*.json` and ENV.
+  # Application configuration loaded from `config/*.yml` and ENV.
   app_config : Mountain::Config
 
   # Credential store loaded from encrypted credentials.
@@ -121,6 +121,21 @@ module Mountain::Application
   # Replaces the application configuration.
   def set_config(config : Mountain::Config)
     @app_config = config
+  end
+
+  # Rails-style application configuration accessor.
+  def config : Mountain::Config
+    @app_config
+  end
+
+  # Rails-style `config_for(:settings)` accessor for `config/<name>.yml`.
+  def config_for(name : String) : Int
+    @app_config.config_for(name)
+  end
+
+  # Active environment name.
+  def env : String
+    Mountain::Environment.name
   end
 
   # Reloads config, credentials, database config, and i18n from `root`.

@@ -1247,6 +1247,11 @@ app.get("/config") do |ctx|
   ctx.text(app.app_config.get("app.name") + "|" + app.app_config.get("env_only") + "|" + "#{app.app_config.get_int("retries", 0)}")
 end
 
+app.get("/config_for") do |ctx|
+  cfg = app.config_for("config_for")
+  ctx.text(Std::Yaml.get_str(cfg, "shared_key") + "|" + Std::Yaml.get_str(cfg, "env_key") + "|" + Std::Yaml.get_str(cfg, "override"))
+end
+
 app.get("/i18n") do |ctx|
   ctx.text(ctx.locale + "|" + ctx.t("greeting") + "|" + ctx.t("missing", "fallback") + "|" + ctx.translator.translate_param(ctx.locale, "welcome", "name", "Kim"))
 end
@@ -1266,7 +1271,7 @@ end
 app.get("/database") do |ctx|
   res = app.database_config.open
   if res.ok?
-    ctx.text("db=" + app.database_config.database_path + "|adapter=" + app.database_config.adapter_name)
+    ctx.text("db=" + app.database_config.database_path + "|adapter=" + app.database_config.adapter_name + "|pool=" + "#{app.database_config.pool_size}")
   else
     ctx.text("db-err=" + res.error)
   end
@@ -1274,7 +1279,7 @@ end
 
 app.get("/credentials") do |ctx|
   creds = Mountain::Credentials.new(root)
-  ok = creds.save_json("{\"service\":{\"token\":\"secret-token\"}}")
+  ok = creds.save_yaml("service:\n  token: secret-token\n")
   fresh = Mountain::Credentials.new(root)
   ctx.text("saved=#{ok}|token=" + fresh.dig("service.token") + "|missing=" + fresh.dig("service.missing", "none"))
 end

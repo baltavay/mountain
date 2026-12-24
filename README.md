@@ -39,6 +39,36 @@ end
 App::Main.new.start
 ```
 
+## Configuration
+
+Mountain loads YAML config files and supports Rails-style environment sections:
+
+```yaml
+# config/database.yml
+default: &default
+  adapter: sqlite3
+  pool: 5
+  timeout: 5000
+
+development:
+  primary:
+    <<: *default
+    database: db/development.db
+```
+
+```stone
+app.configure(".")
+app.app_config.get("app.name")
+app.config_for("settings")
+app.database_config.open
+app.credentials.dig("service.token")
+```
+
+Also supported: `config/application.yml`, `config/settings.yml`,
+`config/environments/<env>.yml`, `config/locales/<locale>.yml`, encrypted
+`config/credentials/<env>.yml.enc`, `MOUNTAIN_<KEY>` overrides, and simple
+ERB expressions in YAML.
+
 ## Routes
 
 ```stone

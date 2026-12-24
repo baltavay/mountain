@@ -2,6 +2,7 @@
 # Load it once from an application entry point: require "mountain".
 require "std/http"
 require "std/json"
+require "std/yaml"
 require "std/url"
 require "std/sqlite"
 require "std/buf"

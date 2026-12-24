@@ -1,8 +1,9 @@
-# Application configuration loaded from JSON files with environment overrides.
+# Application configuration loaded from YAML files with environment overrides.
 # Load order (later files win):
-#   config/settings.json
-#   config/environments/<env>.json
-#   config/mountain.json
+#   config/application.yml
+#   config/settings.yml
+#   config/environments/<env>.yml
+#   config/mountain.yml
 # Values are also overridable with `MOUNTAIN_<UPPER_KEY>` environment variables
 # where dots and dashes become underscores (for example
 # `MOUNTAIN_SMTP_HOST` or `MOUNTAIN_DATABASE_PATH`).
@@ -13,7 +14,7 @@ module Mountain::Config
   # Active environment name.
   environment : String
 
-  # Merged JSON object handle.
+  # Merged YAML object handle.
   data : Int
 
   # Files successfully loaded.
@@ -22,52 +23,269 @@ module Mountain::Config
   # Last parse/load error (empty when none).
   last_error : String
 
+  # Cache for `config_for` results.
+  for_cache : Hash(String, Int)
+
   def initialize(root : String = ".", environment : String = "")
     @root = root
     @root = "." if @root == ""
     @environment = environment
     @environment = Mountain::Environment.name if @environment == ""
-    @data = Std::Json.object_new
+    @data = Std::Yaml.object_new
     @files = []
     @last_error = ""
+    @for_cache = {}
     load_defaults
   end
 
-  # Merges a JSON object file into this configuration when the file exists.
+  # Returns the first existing YAML file for a path without extension.
+  def self.find_file(root : String, rel : String) : String
+    yml = root + "/" + rel + ".yml"
+    return yml if Std::Fs.exists(yml)
+
+    yaml = root + "/" + rel + ".yaml"
+    return yaml if Std::Fs.exists(yaml)
+
+    ""
+  end
+
+  # Parses a YAML file into an object handle, rendering simple Rails-style ERB
+  # expressions (`ENV.fetch`, `ENV[...]`, `Rails.env`, `Rails.root`) first.
+  def self.parse_yaml_file(path : String, root : String = ".", environment : String = "") : Result(Int, String)
+    return Err(path + ": file not found") unless Std::Fs.exists(path)
+
+    raw = Std::Fs.read(path)
+    return Ok(Std::Yaml.object_new) if raw.strip == ""
+
+    rendered = Mountain::Config.render_erb(raw, root, environment)
+    parsed = Std::Yaml.parse(rendered)
+    return Err(path + ": " + parsed.error) if parsed.err?
+
+    return Err(path + ": top-level value must be an object") unless Std::Yaml.is_object(parsed.value)
+
+    Ok(parsed.value)
+  end
+
+  # Renders the subset of ERB commonly used in Rails YAML config files.
+  def self.render_erb(text : String, root : String = ".", environment : String = "") : String
+    out = ""
+    rest = text
+    guard = 0
+    while guard < 10_000
+      idx = rest.index_of("<%")
+      if idx < 0
+        out = out + rest
+        return out
+      end
+      out = out + rest.substring(0, idx)
+      after = rest.substring(idx + 2, rest.length - idx - 2)
+      close_idx = after.index_of("%>")
+      if close_idx < 0
+        out = out + "<%" + after
+        return out
+      end
+      tag = after.substring(0, close_idx).strip
+      rest = after.substring(close_idx + 2, after.length - close_idx - 2)
+      if tag.starts_with("=")
+        expr = tag.substring(1, tag.length - 1).strip
+        out = out + Mountain::Config.render_erb_expr(expr, root, environment)
+      end
+      guard = guard + 1
+    end
+    out
+  end
+
+  def self.erb_literal(expr : String) : String
+    s = expr.strip
+    return "" if s == ""
+
+    first = s.byte_at(0)
+    if first == 34 || first == 39
+      quote = first
+      out = ""
+      i = 1
+      while i < s.length
+        c = s.byte_at(i)
+        if quote == 34 && c == 92 && i + 1 < s.length
+          nxt = s.byte_at(i + 1)
+          case nxt
+          when 110
+            out = out + "\n"
+          when 116
+            out = out + "\t"
+          when 114
+            out = out + "\r"
+          else
+            out = out + s.substring(i + 1, 1)
+          end
+          i = i + 2
+          continue
+        end
+        return out if c == quote
+
+        out = out + s.substring(i, 1)
+        i = i + 1
+      end
+      return out
+    end
+    s
+  end
+
+  def self.erb_quoted_end(s : String, start : Int) : Int
+    return -1 if start >= s.length
+
+    q = s.byte_at(start)
+    return -1 unless q == 34 || q == 39
+
+    i = start + 1
+    while i < s.length
+      c = s.byte_at(i)
+      if q == 34 && c == 92
+        i = i + 2
+        continue
+      end
+      return i if c == q
+
+      i = i + 1
+    end
+    -1
+  end
+
+  def self.render_erb_expr(expr : String, root : String, environment : String) : String
+    e = expr.strip
+    return environment if e == "Rails.env"
+
+    return root if e == "Rails.root"
+
+    if e.starts_with("ENV[")
+      close_idx = e.index_of("]")
+      if close_idx > 4
+        inner = e.substring(4, close_idx - 4).strip
+        key = Mountain::Config.erb_literal(inner)
+        return Std::Env.get(key) if key != ""
+      end
+      return ""
+    end
+    if e.starts_with("ENV.fetch")
+      open_idx = e.index_of("(")
+      return "" if open_idx < 0
+
+      rest = e.substring(open_idx + 1, e.length - open_idx - 1)
+      pos = 0
+      while pos < rest.length && (rest.byte_at(pos) == 32 || rest.byte_at(pos) == 9)
+        pos = pos + 1
+      end
+      key_end = Mountain::Config.erb_quoted_end(rest, pos)
+      return "" if key_end < 0
+
+      key = Mountain::Config.erb_literal(rest.substring(pos, key_end - pos + 1))
+      value = Std::Env.get(key)
+      return value if value != ""
+
+      after_key = key_end + 1
+      while after_key < rest.length && (rest.byte_at(after_key) == 32 || rest.byte_at(after_key) == 9)
+        after_key = after_key + 1
+      end
+      if after_key < rest.length && rest.byte_at(after_key) == 44
+        tail = rest.substring(after_key + 1, rest.length - after_key - 1)
+        close_idx = tail.index_of(")")
+        return Mountain::Config.erb_literal(tail.substring(0, close_idx)) if close_idx >= 0
+
+        return Mountain::Config.erb_literal(tail)
+      end
+      if after_key < rest.length && rest.byte_at(after_key) == 41
+        tail = rest.substring(after_key + 1, rest.length - after_key - 1)
+        brace_open = tail.index_of("{")
+        if brace_open >= 0
+          brace_close = tail.index_of("}")
+          if brace_close > brace_open
+            return Mountain::Config.erb_literal(tail.substring(brace_open + 1, brace_close - brace_open - 1))
+          end
+        end
+      end
+      return ""
+    end
+    ""
+  end
+
+  # Merges a YAML object file into this configuration when the file exists.
   def load_file(path : String) : Bool
     return false unless Std::Fs.exists(path)
 
-    raw = Std::Fs.read(path)
-    return false if raw.strip == ""
-
-    parsed = Std::Json.parse(raw)
+    parsed = Mountain::Config.parse_yaml_file(path, @root, @environment)
     if parsed.err?
-      @last_error = path + ": " + parsed.error
+      @last_error = parsed.error
       return false
     end
-    unless Std::Json.is_object(parsed.value)
-      @last_error = path + ": top-level value must be an object"
-      return false
-    end
-    @data = Std::Json.merge(@data, parsed.value)
+    @data = Std::Yaml.merge(@data, parsed.value)
     @files.push(path)
     true
   end
 
-  # Loads the standard config files for the active environment.
+  # Loads the standard YAML config files for the active environment.
   def load_defaults
-    load_file(@root + "/config/settings.json")
-    load_file(@root + "/config/environments/" + @environment + ".json")
-    load_file(@root + "/config/mountain.json")
+    names = ["config/application", "config/settings", "config/environments/" + @environment, "config/mountain"]
+    names.each do |name|
+      path = Mountain::Config.find_file(@root, name)
+      load_file(path) if path != ""
+    end
   end
 
   # Re-reads all configured files into a fresh object.
   def reload : Bool
-    @data = Std::Json.object_new
+    @data = Std::Yaml.object_new
     @files = []
     @last_error = ""
+    @for_cache = {}
     load_defaults
     @last_error == ""
+  end
+
+  # Loads `config/<name>.yml` and returns the section for the current
+  # environment. A top-level `shared` object is merged into every environment.
+  def self.config_for_file(root : String, name : String, environment : String) : Int
+    path = Mountain::Config.find_file(root, "config/" + name)
+    return Std::Yaml.object_new if path == ""
+
+    parsed = Mountain::Config.parse_yaml_file(path, root, environment)
+    return Std::Yaml.object_new if parsed.err?
+
+    obj = parsed.value
+    shared = Std::Yaml.object_new
+    has_shared = false
+    if Std::Yaml.has(obj, "shared")
+      candidate = Std::Yaml.get(obj, "shared").value
+      if Std::Yaml.is_object(candidate)
+        shared = candidate
+        has_shared = true
+      end
+    end
+    env_obj = Std::Yaml.object_new
+    if Std::Yaml.has(obj, environment)
+      candidate = Std::Yaml.get(obj, environment).value
+      env_obj = candidate if Std::Yaml.is_object(candidate)
+    end
+    return shared if has_shared && Std::Yaml.object_len(env_obj) == 0
+
+    return Std::Yaml.merge(shared, env_obj) if has_shared
+
+    env_obj
+  end
+
+  # Rails-style `config_for`: returns the current environment's section from
+  # `config/<name>.yml` (with `shared` merged).
+  def config_for(name : String) : Int
+    return @for_cache[name] if @for_cache.has?(name)
+
+    obj = Mountain::Config.config_for_file(@root, name, @environment)
+    @for_cache[name] = obj
+    obj
+  end
+
+  def self.for (root : String, name : String, environment : String = "") : Int
+    env = environment
+    env = Mountain::Environment.name if env == ""
+    Mountain::Config.config_for_file(root, name, env)
   end
 
   # Uppercases a config key and normalizes separators for env overrides.
@@ -123,12 +341,12 @@ module Mountain::Config
     cur = obj
     i = 0
     while i < parts.length
-      return None unless Std::Json.is_object(cur)
+      return None unless Std::Yaml.is_object(cur)
 
       seg = parts[i]
-      return None unless Std::Json.has(cur, seg)
+      return None unless Std::Yaml.has(cur, seg)
 
-      opt = Std::Json.get(cur, seg)
+      opt = Std::Yaml.get(cur, seg)
       return None unless opt.some?
 
       cur = opt.value
@@ -137,7 +355,7 @@ module Mountain::Config
     Some(cur)
   end
 
-  # Looks up a dotted key in the merged JSON object.
+  # Looks up a dotted key in the merged YAML object.
   def lookup(key : String) : Option(Int)
     Mountain::Config.lookup_in(@data, key)
   end
@@ -151,13 +369,13 @@ module Mountain::Config
     opt = lookup(key)
     if opt.some?
       v = opt.value
-      return Std::Json.as_string(v) if Std::Json.is_string(v)
+      return Std::Yaml.as_string(v) if Std::Yaml.is_string(v)
 
-      return " #{Std::Json.as_int(v)}".strip if Std::Json.is_int(v)
+      return " #{Std::Yaml.as_int(v)}".strip if Std::Yaml.is_int(v)
 
-      return "#{Std::Json.as_float(v)}" if Std::Json.is_float(v)
+      return "#{Std::Yaml.as_float(v)}" if Std::Yaml.is_float(v)
 
-      return Std::Json.as_bool(v) ? "true" : "false" if Std::Json.is_bool(v)
+      return Std::Yaml.as_bool(v) ? "true" : "false" if Std::Yaml.is_bool(v)
     end
     fallback
   end
@@ -166,7 +384,6 @@ module Mountain::Config
     raw = get(key, "")
     return fallback if raw == ""
 
-    # Reject clearly non-numeric strings rather than silently returning 0.
     i = 0
     ok = raw.length > 0
     i = 1 if ok && (raw.byte_at(0) == 45 || raw.byte_at(0) == 43)
@@ -185,7 +402,45 @@ module Mountain::Config
     raw.to_i
   end
 
+  def self.parse_float_text(raw : String, fallback : Float) : Float
+    s = raw.strip
+    return fallback if s == ""
+
+    parsed = Std::Yaml.parse("value: " + s)
+    return fallback if parsed.err?
+
+    opt = Std::Yaml.get(parsed.value, "value")
+    return fallback unless opt.some?
+
+    v = opt.value
+    return Std::Yaml.as_float(v) if Std::Yaml.is_float(v) || Std::Yaml.is_int(v)
+
+    fallback
+  end
+
+  def get_float(key : String, fallback : Float = 0.0) : Float
+    opt = lookup(key)
+    if opt.some?
+      v = opt.value
+      return Std::Yaml.as_float(v) if Std::Yaml.is_float(v) || Std::Yaml.is_int(v)
+
+      return Mountain::Config.parse_float_text(Std::Yaml.as_string(v), fallback) if Std::Yaml.is_string(v)
+    end
+    env_name = Mountain::Config.env_key(key)
+    ev = Std::Env.get(env_name)
+    return Mountain::Config.parse_float_text(ev, fallback) if ev != ""
+
+    fallback
+  end
+
   def get_bool(key : String, fallback : Bool = false) : Bool
+    env_name = Mountain::Config.env_key(key)
+    ev = Std::Env.get(env_name)
+    return ev == "1" || ev == "true" || ev == "yes" || ev == "on" if ev != ""
+
+    opt = lookup(key)
+    return Std::Yaml.as_bool(opt.value) if opt.some? && Std::Yaml.is_bool(opt.value)
+
     raw = get(key, "").downcase
     return true if raw == "true" || raw == "1" || raw == "yes" || raw == "on"
 
@@ -194,18 +449,32 @@ module Mountain::Config
     fallback
   end
 
+  def get_arr(key : String) : Int
+    opt = lookup(key)
+    return opt.value if opt.some? && Std::Yaml.is_array(opt.value)
+
+    Std::Yaml.array_new
+  end
+
+  def get_obj(key : String) : Int
+    opt = lookup(key)
+    return opt.value if opt.some? && Std::Yaml.is_object(opt.value)
+
+    Std::Yaml.object_new
+  end
+
   def has?(key : String) : Bool
     return true if Std::Env.get(Mountain::Config.env_key(key)) != ""
 
     lookup(key).some?
   end
 
-  # Returns a nested object handle, or a fresh empty JSON object.
+  # Returns a nested object handle, or a fresh empty YAML object.
   def section(key : String) : Int
     opt = lookup(key)
-    return opt.value if opt.some? && Std::Json.is_object(opt.value)
+    return opt.value if opt.some? && Std::Yaml.is_object(opt.value)
 
-    Std::Json.object_new
+    Std::Yaml.object_new
   end
 
   def set(key : String, value : String) : Void
@@ -216,24 +485,24 @@ module Mountain::Config
     i = 0
     while i < parts.length - 1
       seg = parts[i]
-      nxt = Std::Json.object_new
-      present = Std::Json.has(cur, seg)
+      nxt = Std::Yaml.object_new
+      present = Std::Yaml.has(cur, seg)
       valid = false
       if present
-        existing = Std::Json.get(cur, seg).value
-        if Std::Json.is_object(existing)
+        existing = Std::Yaml.get(cur, seg).value
+        if Std::Yaml.is_object(existing)
           nxt = existing
           valid = true
         end
       end
-      Std::Json.object_set(cur, seg, nxt) unless valid
+      Std::Yaml.object_set(cur, seg, nxt) unless valid
       cur = nxt
       i = i + 1
     end
-    Std::Json.object_set(cur, parts[parts.length - 1], Std::Json.from_string(value))
+    Std::Yaml.object_set(cur, parts[parts.length - 1], Std::Yaml.from_string(value))
   end
 
-  def to_json : String
-    Std::Json.stringify(@data)
+  def to_yaml : String
+    Std::Yaml.stringify(@data)
   end
 end

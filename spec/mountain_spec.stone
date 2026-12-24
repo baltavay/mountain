@@ -9,12 +9,13 @@ describe "mountain" do
     tmp = state.tmp
     state.base = "http://127.0.0.1:18045"
     MountainSpecHelper.write(tmp + "/public/css/probe.css", "body { color: red; }\n")
-    MountainSpecHelper.write(tmp + "/config/settings.json", "{\"app\":{\"name\":\"Mountain\"},\"retries\":3}")
-    MountainSpecHelper.write(tmp + "/config/environments/development.json", "{\"env_only\":\"dev-env\"}")
-    MountainSpecHelper.write(tmp + "/config/database.json", "{\"development\":{\"primary\":{\"adapter\":\"sqlite3\",\"database\":\"" + tmp + "/mvc.db\"}}}")
-    MountainSpecHelper.write(tmp + "/config/i18n.json", "{\"default_locale\":\"en\",\"available_locales\":\"en,ru\",\"fallbacks\":true}")
-    MountainSpecHelper.write(tmp + "/config/locales/en.json", "{\"greeting\":\"Hello\",\"welcome\":\"Hi %{name}\"}")
-    MountainSpecHelper.write(tmp + "/config/locales/ru.json", "{\"greeting\":\"Привет\"}")
+    MountainSpecHelper.write(tmp + "/config/settings.yml", "app:\n  name: Mountain\nretries: 3\n")
+    MountainSpecHelper.write(tmp + "/config/environments/development.yml", "env_only: dev-env\n")
+    MountainSpecHelper.write(tmp + "/config/database.yml", "default: &default\n  adapter: sqlite3\n  pool: <%= ENV.fetch(\"MOUNTAIN_MAX_THREADS\", 5) %>\ndevelopment:\n  primary:\n    <<: *default\n    database: " + tmp + "/mvc.db\n")
+    MountainSpecHelper.write(tmp + "/config/config_for.yml", "shared:\n  shared_key: shared\n  override: shared\ndevelopment:\n  env_key: dev-config\n  override: env\n")
+    MountainSpecHelper.write(tmp + "/config/i18n.yml", "default_locale: en\navailable_locales: [en, ru]\nfallbacks: true\n")
+    MountainSpecHelper.write(tmp + "/config/locales/en.yml", "greeting: Hello\nwelcome: Hi %{name}\n")
+    MountainSpecHelper.write(tmp + "/config/locales/ru.yml", "greeting: Привет\n")
     MountainSpecHelper.write(tmp + "/config/master.key", "spec-master-key")
     sql = "create table widgets (id integer primary key, name text); insert into widgets (name) values ('a'), ('b');"
     sql = sql + "create table orm_users (id integer primary key, email text, name text, nickname text, active integer, score real, code text, posts_count integer, created_at text, updated_at text);"
@@ -372,6 +373,11 @@ describe "mountain" do
     expect(r.output).to eq("development|prod=false")
   end
 
+  it "supports Rails-style config_for with shared sections" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/config_for"))
+    expect(r.output).to eq("shared|dev-config|env")
+  end
+
   it "configures i18n locales, fallback and interpolation" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/i18n"))
     expect(r.output).to eq("en|Hello|fallback|Hi Kim")
@@ -401,11 +407,11 @@ describe "mountain" do
 
   it "loads database configuration and encrypted credentials" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/database"))
-    expect(r.output).to eq("db=" + state.tmp + "/mvc.db|adapter=sqlite3")
+    expect(r.output).to eq("db=" + state.tmp + "/mvc.db|adapter=sqlite3|pool=5")
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/credentials"))
     expect(r.output).to eq("saved=true|token=secret-token|missing=none")
-    encrypted = MountainSpecHelper.read(state.tmp + "/config/credentials/development.json.enc")
-    expect(encrypted).to contain("\"nonce\"")
+    encrypted = MountainSpecHelper.read(state.tmp + "/config/credentials/development.yml.enc")
+    expect(encrypted).to contain("nonce")
     expect(encrypted).to_not contain("secret-token")
   end
 

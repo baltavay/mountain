@@ -1,6 +1,6 @@
-# Internationalization: locale files, fallbacks, and interpolation.
-# Locale files live in `config/locales/<locale>.json` (flat or nested JSON
-# objects). `config/i18n.json` may set `default_locale`, `available_locales`
+# Internationalization: YAML locale files, fallbacks, and interpolation.
+# Locale files live in `config/locales/<locale>.yml` (flat or nested YAML
+# objects). `config/i18n.yml` may set `default_locale`, `available_locales`
 # (string or array), and `fallbacks`.
 module Mountain::I18n
   root : String
@@ -27,32 +27,27 @@ module Mountain::I18n
   end
 
   def load_config
-    path = @root + "/config/i18n.json"
-    return unless Std::Fs.exists(path)
+    path = Mountain::Config.find_file(@root, "config/i18n")
+    return if path == ""
 
-    raw = Std::Fs.read(path)
-    return if raw.strip == ""
-
-    parsed = Std::Json.parse(raw)
+    parsed = Mountain::Config.parse_yaml_file(path, @root, Mountain::Environment.name)
     return if parsed.err?
 
     obj = parsed.value
-    return unless Std::Json.is_object(obj)
-
-    d = Std::Json.get_str(obj, "default_locale")
+    d = Std::Yaml.get_str(obj, "default_locale")
     @default_locale = d if d != ""
-    @fallbacks_enabled = Std::Json.get_bool(obj, "fallbacks", true)
-    if Std::Json.has(obj, "available_locales")
-      val = Std::Json.get(obj, "available_locales").value
-      if Std::Json.is_array(val)
+    @fallbacks_enabled = Std::Yaml.get_bool(obj, "fallbacks", true)
+    if Std::Yaml.has(obj, "available_locales")
+      val = Std::Yaml.get(obj, "available_locales").value
+      if Std::Yaml.is_array(val)
         i = 0
-        while i < Std::Json.array_len(val)
-          s = Std::Json.as_string(Std::Json.array_get(val, i))
+        while i < Std::Yaml.array_len(val)
+          s = Std::Yaml.as_string(Std::Yaml.array_get(val, i))
           @available.push(s) if s != ""
           i = i + 1
         end
-      elsif Std::Json.is_string(val)
-        words = Mountain::I18n.split_list(Std::Json.as_string(val))
+      elsif Std::Yaml.is_string(val)
+        words = Mountain::I18n.split_list(Std::Yaml.as_string(val))
         words.each do |w|
           @available.push(w) if w != ""
         end
@@ -106,7 +101,9 @@ module Mountain::I18n
       end
       guard = guard + 1
       name = name.strip
-      next if name == "" || !name.ends_with(".json")
+      next if name == ""
+
+      next unless name.ends_with(".yml") || name.ends_with(".yaml")
 
       load_locale_file(dir + "/" + name)
     end
@@ -116,19 +113,20 @@ module Mountain::I18n
     raw = Std::Fs.read(path)
     return if raw.strip == ""
 
-    parsed = Std::Json.parse(raw)
+    rendered = Mountain::Config.render_erb(raw, @root, Mountain::Environment.name)
+    parsed = Std::Yaml.parse(rendered)
     return if parsed.err?
 
     obj = parsed.value
-    return unless Std::Json.is_object(obj)
+    return unless Std::Yaml.is_object(obj)
 
     stem = Mountain::I18n.file_stem(Mountain::I18n.basename(path))
     locale = stem
     target = obj
-    # Support Rails-like top-level locale wrappers: {"en": {...}}.
-    if Std::Json.has(obj, stem)
-      inner = Std::Json.get(obj, stem).value
-      target = inner if Std::Json.is_object(inner)
+    # Support Rails-like top-level locale wrappers: `en: { ... }`.
+    if Std::Yaml.has(obj, stem)
+      inner = Std::Yaml.get(obj, stem).value
+      target = inner if Std::Yaml.is_object(inner)
     end
     merge_locale(locale, target)
   end
@@ -146,7 +144,7 @@ module Mountain::I18n
   def merge_locale(locale : String, obj : Int)
     if @locales.has?(locale)
       existing = @locales[locale]
-      @locales[locale] = Std::Json.merge(existing, obj)
+      @locales[locale] = Std::Yaml.merge(existing, obj)
     else
       @locales[locale] = obj
     end
@@ -193,13 +191,13 @@ module Mountain::I18n
     return fallback unless opt.some?
 
     v = opt.value
-    return Std::Json.as_string(v) if Std::Json.is_string(v)
+    return Std::Yaml.as_string(v) if Std::Yaml.is_string(v)
 
-    return "#{Std::Json.as_int(v)}" if Std::Json.is_int(v)
+    return "#{Std::Yaml.as_int(v)}" if Std::Yaml.is_int(v)
 
-    return "#{Std::Json.as_float(v)}" if Std::Json.is_float(v)
+    return "#{Std::Yaml.as_float(v)}" if Std::Yaml.is_float(v)
 
-    return Std::Json.as_bool(v) ? "true" : "false" if Std::Json.is_bool(v)
+    return Std::Yaml.as_bool(v) ? "true" : "false" if Std::Yaml.is_bool(v)
 
     fallback
   end

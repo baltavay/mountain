@@ -1,12 +1,14 @@
 # Environment-aware database configuration.
-# Reads config/database.json with the shape:
-#   {
-#     "production": { "primary": { "adapter": "sqlite3", "database": "storage/production.sqlite3" } },
-#     "development": { "adapter": "sqlite3", "database": "db/development.db" }
-#   }
-# `DATABASE_URL` (sqlite3:path or sqlite:///path) overrides the selected
-# primary database. Additional named connections can be opened with
-# `open_named("cache")`.
+# Reads config/database.yml with the Rails shape:
+#   default: &default
+#     adapter: sqlite3
+#     pool: 5
+#   development:
+#     primary:
+#       <<: *default
+#       database: db/development.db
+# A direct environment shape (`development: { adapter, database }`) is also
+# supported. `DATABASE_URL` overrides the selected primary database.
 module Mountain::DatabaseConfig
   root : String
 
@@ -31,8 +33,8 @@ module Mountain::DatabaseConfig
     @root = "." if @root == ""
     @environment = environment
     @environment = Mountain::Environment.name if @environment == ""
-    @data = Std::Json.object_new
-    @env_data = Std::Json.object_new
+    @data = Std::Yaml.object_new
+    @env_data = Std::Yaml.object_new
     @adapter = "sqlite3"
     @database = ""
     @pool = 5
@@ -42,31 +44,28 @@ module Mountain::DatabaseConfig
   end
 
   def load : Bool
-    path = @root + "/config/database.json"
-    if Std::Fs.exists(path)
-      raw = Std::Fs.read(path)
-      if raw.strip != ""
-        parsed = Std::Json.parse(raw)
-        if parsed.err?
-          @last_error = path + ": " + parsed.error
-          return false
-        end
-        @data = parsed.value if Std::Json.is_object(parsed.value)
+    path = Mountain::Config.find_file(@root, "config/database")
+    if path != ""
+      parsed = Mountain::Config.parse_yaml_file(path, @root, @environment)
+      if parsed.err?
+        @last_error = parsed.error
+        return false
       end
+      @data = parsed.value
     end
     @env_data = @data
-    if Std::Json.has(@data, @environment)
-      candidate = Std::Json.get(@data, @environment).value
-      @env_data = candidate if Std::Json.is_object(candidate)
+    if Std::Yaml.has(@data, @environment)
+      candidate = Std::Yaml.get(@data, @environment).value
+      @env_data = candidate if Std::Yaml.is_object(candidate)
     end
     apply_node(primary_node)
     true
   end
 
   def primary_node : Int
-    if Std::Json.has(@env_data, "primary")
-      p = Std::Json.get(@env_data, "primary").value
-      return p if Std::Json.is_object(p)
+    if Std::Yaml.has(@env_data, "primary")
+      p = Std::Yaml.get(@env_data, "primary").value
+      return p if Std::Yaml.is_object(p)
     end
     @env_data
   end
@@ -74,11 +73,29 @@ module Mountain::DatabaseConfig
   def node_for(name : String) : Int
     return primary_node if name == "" || name == "primary"
 
-    if Std::Json.has(@env_data, name)
-      n = Std::Json.get(@env_data, name).value
-      return n if Std::Json.is_object(n)
+    if Std::Yaml.has(@env_data, name)
+      n = Std::Yaml.get(@env_data, name).value
+      return n if Std::Yaml.is_object(n)
     end
     primary_node
+  end
+
+  # Returns the configured connection names for the active environment.
+  def connection_names : Array(String)
+    out = Array(String).new(0, "")
+    i = 0
+    while i < Std::Yaml.object_len(@env_data)
+      key = Std::Yaml.object_key(@env_data, i)
+      val = Std::Yaml.object_value(@env_data, i)
+      out.push(key) if Std::Yaml.is_object(val)
+      i = i + 1
+    end
+    out.push("primary") if out.length == 0
+    out
+  end
+
+  def config_for(name : String) : Int
+    node_for(name)
   end
 
   def apply_node(node : Int)
@@ -86,12 +103,12 @@ module Mountain::DatabaseConfig
     @database = ""
     @pool = 5
     @timeout = 5000
-    if Std::Json.is_object(node)
-      @adapter = Std::Json.get_str(node, "adapter") if Std::Json.get_str(node, "adapter") != ""
-      @database = Std::Json.get_str(node, "database")
-      @database = Std::Json.get_str(node, "path") if @database == ""
-      @pool = Std::Json.get_int(node, "pool", 5)
-      @timeout = Std::Json.get_int(node, "timeout", 5000)
+    if Std::Yaml.is_object(node)
+      @adapter = Std::Yaml.get_str(node, "adapter") if Std::Yaml.get_str(node, "adapter") != ""
+      @database = Std::Yaml.get_str(node, "database")
+      @database = Std::Yaml.get_str(node, "path") if @database == ""
+      @pool = Std::Yaml.get_int(node, "pool", 5)
+      @timeout = Std::Yaml.get_int(node, "timeout", 5000)
     end
     @database = "db/development.db" if @database == "" && @environment == "development"
     @database = "db/test.db" if @database == "" && @environment == "test"
@@ -126,6 +143,14 @@ module Mountain::DatabaseConfig
     @adapter
   end
 
+  def pool_size : Int
+    @pool
+  end
+
+  def timeout_ms : Int
+    @timeout
+  end
+
   def sqlite? : Bool
     a = @adapter.downcase
     a == "sqlite3" || a == "sqlite"
@@ -143,7 +168,7 @@ module Mountain::DatabaseConfig
     Std::Sqlite.open(@database)
   end
 
-  def to_json : String
-    Std::Json.stringify(@data)
+  def to_yaml : String
+    Std::Yaml.stringify(@data)
   end
 end
