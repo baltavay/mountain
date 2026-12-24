@@ -1,24 +1,40 @@
-# Nested strong-parameter group exposed by `ActionParams#require`.
+# Nested strong-parameter group exposed by `ActionParams#require` / `#group`.
 module Mountain::ParameterGroup
   params : Mountain::ActionParams
   prefix : String
+  node : Int
 
-  def initialize(@params : Mountain::ActionParams, @prefix : String)
+  def initialize(@params : Mountain::ActionParams, @prefix : String, @node : Int = 0)
+  end
+
+  # Returns the raw JSON node handle for this group (0 when missing).
+  def raw : Int
+    @node
+  end
+
+  def raw_child(name : String) : Int
+    return 0 if @node == 0 || !Std::Json.is_object(@node)
+    return 0 if name == ""
+
+    Std::Json.lookup(@node, name)
   end
 
   # Returns a parameter from the group, or an empty string.
   def get(name : String) : String
-    @params.get(full_key(name))
+    v = raw_child(name)
+    return "" if v == 0
+
+    Mountain::Params.json_string(v)
   end
 
   # Returns true when the group contains `name`.
   def has?(name : String) : Bool
-    @params.has?(full_key(name))
+    raw_child(name) != 0
   end
 
   # Returns the string value of `name`, or `fallback`.
   def string(name : String, fallback : String = "") : String
-    return @params.get(full_key(name)) if has?(name)
+    return get(name) if has?(name)
 
     fallback
   end
@@ -31,19 +47,84 @@ module Mountain::ParameterGroup
     raw.to_i
   end
 
+  def get_int(name : String, fallback : Int = 0) : Int
+    int(name, fallback)
+  end
+
+  def get_bool(name : String, fallback : Bool = false) : Bool
+    raw = get(name).strip.downcase
+    return true if raw == "true" || raw == "1" || raw == "on" || raw == "yes"
+    return false if raw == "false" || raw == "0" || raw == "off" || raw == "no"
+    fallback
+  end
+
   # Returns a nested parameter group.
   def group(name : String) : Mountain::ParameterGroup
-    Mountain::ParameterGroup.new(@params, full_key(name))
+    Mountain::ParameterGroup.new(@params, full_key(name), raw_child(name))
+  end
+
+  # Returns every value for a repeated or array parameter in this group.
+  def all(name : String) : Array(String)
+    v = raw_child(name)
+    out : Array(String) = []
+    return out if v == 0
+    if Std::Json.is_array(v)
+      i = 0
+      n = Std::Json.array_len(v)
+      while i < n
+        out.push(Mountain::Params.json_string(Std::Json.array_get(v, i)))
+        i = i + 1
+      end
+    elsif Std::Json.is_string(v)
+      out.push(Std::Json.as_string(v))
+    end
+    out
   end
 
   # Permits only the listed names, matching `ActionController::Parameters#permit`.
   def permit(names : Array(String)) : Hash(String, String)
     out : Hash(String, String) = {}
     names.each do |name|
-      key = full_key(name)
-      out[name] = @params.get(key) if @params.has?(key)
+      out[name] = get(name) if has?(name)
     end
     out
+  end
+
+  # Returns all scalar entries in this group as a string hash.
+  def to_h : Hash(String, String)
+    out : Hash(String, String) = {}
+    return out if @node == 0 || !Std::Json.is_object(@node)
+
+    i = 0
+    n = Std::Json.object_len(@node)
+    while i < n
+      k = Std::Json.object_key(@node, i)
+      v = Std::Json.object_value(@node, i)
+      out[k] = Mountain::Params.json_string(v)
+      i = i + 1
+    end
+    out
+  end
+
+  def keys : Array(String)
+    out : Array(String) = []
+    return out if @node == 0 || !Std::Json.is_object(@node)
+
+    i = 0
+    n = Std::Json.object_len(@node)
+    while i < n
+      out.push(Std::Json.object_key(@node, i))
+      i = i + 1
+    end
+    out
+  end
+
+  def empty? : Bool
+    @node == 0 || !Std::Json.is_object(@node) || Std::Json.object_len(@node) == 0
+  end
+
+  def present? : Bool
+    !empty?
   end
 
   # Returns the fully-qualified bracketed parameter key.

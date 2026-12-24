@@ -1,0 +1,155 @@
+# ActiveRecord-style model mixin.
+#
+#   module User
+#     include Mountain::Record
+#     table "users"
+#
+#     id : Int = 0
+#     email : String = ""
+#     created_at : String = ""
+#     updated_at : String = ""
+#
+#     validates :email, presence: true, email: true
+#   end
+#
+# The Stone compiler injects the per-model hooks used below, including
+# `table_name`, `find`, `find_by`, `where`, `all`, `create`, `build`,
+# `update`, `destroy`, row loading and attribute serialization.
+module Mountain::Record
+  include Mountain::ModelCallbacks
+
+  # Default hooks keep the mixin self-contained; concrete models include
+  # compiler-generated implementations which take precedence.
+  def __orm_pk_value : Int
+    0
+  end
+
+  def __orm_set_pk(value : Int)
+  end
+
+  def __orm_column_names : Array(String)
+    out : Array(String) = []
+    out
+  end
+
+  def __orm_column_attributes : Hash(String, String)
+    out : Hash(String, String) = {}
+    out
+  end
+
+  def __orm_assign_attributes(attrs : Hash(String, String))
+  end
+
+  def __orm_validation_value(name : String) : String
+    ""
+  end
+
+  def __orm_prepare_timestamps(creating : Bool)
+  end
+
+  def __orm_insert_attributes : Int
+    0
+  end
+
+  def __orm_update_attributes : Bool
+    false
+  end
+
+  def __orm_delete_record : Bool
+    false
+  end
+
+  def __orm_reload_attributes : Bool
+    false
+  end
+
+  # Lifecycle hooks overridden by compiler-generated association hooks.
+  def __orm_before_destroy : Bool
+    true
+  end
+
+  def __orm_after_create
+  end
+
+  def __orm_after_update
+  end
+
+  def __orm_after_destroy
+  end
+
+  def persisted? : Bool
+    __orm_pk_value() > 0
+  end
+
+  def new_record? : Bool
+    !persisted?
+  end
+
+  def save : Bool
+    if persisted?
+      ok = perform_update(proc do
+        __orm_prepare_timestamps(false)
+        __orm_update_attributes()
+      end)
+      __orm_after_update() if ok
+      ok
+    else
+      ok = perform_create(proc do
+        __orm_prepare_timestamps(true)
+        __orm_insert_attributes() > 0
+      end)
+      __orm_after_create() if ok
+      ok
+    end
+  end
+
+  def update(attrs : Hash(String, String) = {}) : Bool
+    assign_attributes(attrs)
+    save()
+  end
+
+  def update_attributes(attrs : Hash(String, String)) : Bool
+    update(attrs)
+  end
+
+  def assign_attributes(attrs : Hash(String, String)) : Void
+    __orm_assign_attributes(attrs)
+  end
+
+  def destroy : Bool
+    return false unless persisted?
+    return false unless __orm_before_destroy()
+    ok = perform_destroy(proc do
+      __orm_delete_record()
+    end)
+    if ok
+      __orm_after_destroy()
+      __orm_set_pk(0)
+    end
+    ok
+  end
+
+  def delete : Bool
+    return false unless persisted?
+    ok = __orm_delete_record()
+    __orm_set_pk(0) if ok
+    ok
+  end
+
+  def reload : Bool
+    return false unless persisted?
+    __orm_reload_attributes()
+  end
+
+  def attributes : Hash(String, String)
+    __orm_column_attributes()
+  end
+
+  def to_h : Hash(String, String)
+    __orm_column_attributes()
+  end
+
+  def attribute_names : Array(String)
+    __orm_column_names()
+  end
+end

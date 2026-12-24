@@ -15,7 +15,10 @@ module MountainSpecHelper
     v = Std::Env.get("STONEC")
     return v if v != ""
 
-    MountainSpecHelper.root + "/../stone/build/stonec"
+    sibling = MountainSpecHelper.root + "/../stone/build/stonec"
+    return sibling if Std::Fs.exists(sibling)
+
+    "stonec"
   end
 
   def self.quote(s : String) : String

@@ -1,0 +1,17 @@
+# Rails-style database seeds convention.
+#
+# Define a `Seeds` module in `db/seeds.stone`:
+#
+#   module Seeds
+#     def self.run
+#       # create defaults idempotently, e.g. User.find_by(...)
+#     end
+#   end
+#
+# Require the seeds file from the application/DB setup binary; the compiler
+# generates `Mountain::SeedRunner` that dispatches to `Seeds.run`.
+module Mountain::Seeds
+  def self.run : Bool
+    MountainSeedRunner.run()
+  end
+end

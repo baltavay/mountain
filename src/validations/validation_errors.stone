@@ -1,0 +1,85 @@
+# Rails-style validation error collection attached to models and forms.
+module Mountain::ValidationErrors
+  error_fields : Array(String) = []
+  error_messages : Array(String) = []
+
+  def add(field : String, message : String)
+    @error_fields.push(field)
+    @error_messages.push(message)
+  end
+
+  def clear
+    @error_fields = []
+    @error_messages = []
+  end
+
+  def any? : Bool
+    @error_messages.length > 0
+  end
+
+  def empty? : Bool
+    @error_messages.length == 0
+  end
+
+  def count : Int
+    @error_messages.length
+  end
+
+  def size : Int
+    @error_messages.length
+  end
+
+  def first : String
+    return "" if @error_messages.length == 0
+
+    @error_messages[0]
+  end
+
+  def messages : Array(String)
+    @error_messages
+  end
+
+  def fields : Array(String)
+    @error_fields
+  end
+
+  def on(field : String) : Array(String)
+    out : Array(String) = []
+    i = 0
+    while i < @error_messages.length
+      out.push(@error_messages[i]) if @error_fields[i] == field
+      i = i + 1
+    end
+    out
+  end
+
+  def messages_for(field : String) : Array(String)
+    on(field)
+  end
+
+  def full_messages : Array(String)
+    out : Array(String) = []
+    i = 0
+    while i < @error_messages.length
+      out.push(@error_fields[i] + " " + @error_messages[i])
+      i = i + 1
+    end
+    out
+  end
+
+  def full_messages_string(separator : String = ", ") : String
+    out = ""
+    msgs = full_messages
+    i = 0
+    while i < msgs.length
+      out = out + separator if i > 0
+      out = out + msgs[i]
+      i = i + 1
+    end
+    out
+  end
+
+  def to_s : String
+    full_messages_string()
+  end
+end

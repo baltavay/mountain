@@ -1,0 +1,11 @@
+# Rails-style migration file: version comes from the filename and
+# Mountain::Migration is inferred from the db/migrate path.
+module CreateInferredThings
+  def change
+    create_table :inferred_things do |t|
+      t.string :name, null: false
+      t.timestamps
+    end
+    add_index :inferred_things, [:name], unique: true
+  end
+end

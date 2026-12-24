@@ -17,16 +17,12 @@ module Mountain::View
 
   # Formats an HTML attribute with escaped value.
   def attr(name : String, value : String) : String
-    " " + name + "=\"" + Std::Html.escape(value) + "\""
+    Mountain::HTML.tag_attr(name, value)
   end
 
   # Formats a boolean HTML attribute (` name` when enabled).
   def bool_attr(name : String, enabled : Bool) : String
-    if enabled
-      " " + name
-    else
-      ""
-    end
+    Mountain::HTML.bool_attr(name, enabled)
   end
 
   # Appends raw HTML to a buffer handle.

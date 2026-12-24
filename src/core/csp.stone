@@ -18,11 +18,18 @@ module Mountain::CSP
     @nonce_directive_names = Array(String).new(0, "")
   end
 
-  # Enables a random nonce and appends it to the named directives.
+  # Enables a random per-request nonce and appends it to the named directives.
+  # The returned value is only a configuration-time sample; the middleware
+  # generates and uses a fresh nonce for every request.
   def with_nonce(directives : String = "script-src style-src") : String
     @nonce_value = Std::Crypto.random_hex(16)
     @nonce_directive_names = Mountain::Params.split_words(directives)
     @nonce_value
+  end
+
+  # True when nonce directives have been configured.
+  def nonce_enabled? : Bool
+    @nonce_value != "" && @nonce_directive_names.length > 0
   end
 
   def nonce : String
@@ -107,12 +114,18 @@ module Mountain::CSP
   end
 
   def header_value : String
+    self.header_value_for(@nonce_value)
+  end
+
+  # Builds the policy header using `nonce` for directives configured with a
+  # nonce, without mutating shared policy state.
+  def header_value_for(nonce : String) : String
     out = ""
     i = 0
     while i < @directives.length
       out = out + "; " if out != ""
       d = @directives[i]
-      d = d + " 'nonce-" + @nonce_value + "'" if @nonce_value != "" && nonce_applies?(d)
+      d = d + " 'nonce-" + nonce + "'" if nonce != "" && nonce_applies?(d)
       out = out + d
       i = i + 1
     end

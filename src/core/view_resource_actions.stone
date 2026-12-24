@@ -1,0 +1,40 @@
+# Rails-style Void controller action contract used by automatic-view resource
+# controllers (`Mountain::ResourceController`). Actions have no return type;
+# they set controller fields or write a response directly.
+module Mountain::ViewResourceDefaults
+
+  def index
+  end
+
+  def show
+  end
+
+  def new
+  end
+
+  def create
+  end
+
+  def edit
+  end
+
+  def update
+  end
+
+  def destroy
+  end
+end
+
+module Mountain::ViewResourceActions
+  include Mountain::ViewResourceDefaults
+
+  abstract def index
+  abstract def show
+  abstract def new
+  abstract def create
+  abstract def edit
+  abstract def update
+  abstract def destroy
+  abstract def default_render(action : String) : String
+  abstract def run_view_action_callbacks(ctx : Mountain::Context, action : String, body : Proc(Void))
+end

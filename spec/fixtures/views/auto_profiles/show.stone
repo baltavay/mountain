@@ -1,0 +1,3 @@
+html do |h|
+  h.p "Item " + @item_id
+end

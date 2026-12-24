@@ -25,20 +25,22 @@ module Mountain::DB
     r.ok?
   end
 
-  # Executes a SELECT and returns the first cell as a string.
+  # Executes a SELECT and returns the first cell as a string. Panics on SQL
+  # errors (like `query`); an empty result set or NULL yields an empty string.
   def self.scalar(db : Int, sql : String) : String
-    r = Mountain::DB.query_raw(db, sql)
-    return Mountain::DB.get(r, 0, 0) if Mountain::DB.rows(r) > 0
+    r = Mountain::DB.query(db, sql)
+    return "" if Mountain::DB.rows(r) <= 0
 
-    ""
+    Mountain::DB.get(r, 0, 0)
   end
 
-  # Executes a SELECT and returns the first cell as an integer.
+  # Executes a SELECT and returns the first cell as an integer. Panics on SQL
+  # errors; an empty result set yields 0.
   def self.scalar_int(db : Int, sql : String) : Int
-    r = Mountain::DB.query_raw(db, sql)
-    return Mountain::DB.geti(r, 0, 0) if Mountain::DB.rows(r) > 0
+    r = Mountain::DB.query(db, sql)
+    return 0 if Mountain::DB.rows(r) <= 0
 
-    0
+    Mountain::DB.geti(r, 0, 0)
   end
 
   # Returns the row count of a result handle.

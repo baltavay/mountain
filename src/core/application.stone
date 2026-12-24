@@ -28,6 +28,9 @@ module Mountain::Application
   # Credential store loaded from encrypted credentials.
   credentials : Mountain::Credentials
 
+  # Cookie name used by the cookie-backed session store.
+  session_cookie_name : String
+
   # Environment-aware database configuration.
   database_config : Mountain::DatabaseConfig
 
@@ -56,6 +59,7 @@ module Mountain::Application
     @i18n = Mountain::I18n.new
     @app_config = Mountain::Config.new
     @credentials = Mountain::Credentials.new
+    @session_cookie_name = "_mountain_session"
     @database_config = Mountain::DatabaseConfig.new
     @http2_enabled = false
     @before_routing_hooks = []
@@ -167,6 +171,18 @@ module Mountain::Application
   # format negotiation, and layout.
   def scope(prefix : String) : Mountain::RouteScope
     Mountain::RouteScope.new(self, @router.scope(prefix))
+  end
+
+  # Returns the Rails-style route set, supporting `app.routes.draw do |r| ... end`.
+  def routes : Mountain::Routes::Set
+    Mountain::Routes::Set.new(self)
+  end
+
+  # Draws Rails-style controller routes directly on this application.
+  def draw_routes
+    mapper = Mountain::Routes::Mapper.new(self, @router, "")
+    yield mapper
+    true
   end
 
   # Registers a `GET` route (also matching `HEAD`). The handler may write the
@@ -410,24 +426,22 @@ module Mountain::Application
     @router.any(pattern, render_view_handler(handler))
   end
 
-  # Registers Rails-style RESTful resource routes.
-  def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+  # Registers Rails-style RESTful MVC resource routes.
+  def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ViewResourceActions),
     only : String = "", except : String = "", param : String = "id",
     view : String = "")
     @router.resources(pattern, factory, only, except, param, view)
   end
 
-  # Registers Rails-style singular resource routes.
-  def resource(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+  # Registers Rails-style singular MVC resource routes.
+  def resource(pattern : String, factory : Proc(Mountain::Context, Mountain::ViewResourceActions),
     only : String = "", except : String = "", view : String = "")
     @router.resource(pattern, factory, only, except, view)
   end
 
   # Handles one raw HTTP request from the underlying server.
   def handle(http : Std::Http::Context)
-    return if Std::Http.serve_static(http, @static_root, http.request.path) if @static_root != ""
-
-    ctx = Mountain::Context.new(http, @formats, @i18n, @views)
+    ctx = Mountain::Context.new(http, @formats, @i18n, @views, @credentials, @session_cookie_name)
     Mountain::Current.capture_request(ctx)
     begin
       Mountain::MethodOverride.apply(ctx)
@@ -492,31 +506,99 @@ module Mountain::Application
     end
     return if ctx.halted
 
+    if @static_root != "" && (ctx.effective_method == "GET" || ctx.effective_method == "HEAD")
+      if Std::Http.serve_static(ctx.http, @static_root, ctx.http.request.path)
+        st = ctx.response.status
+        ct = ctx.response.content_type
+        bd = ctx.response.body
+        bd = "" if ctx.method == "HEAD"
+        global = @middleware_stack.to_a
+        ordered : Array(Mountain::Middleware) = []
+        cached_static : Array(Mountain::Middleware) = []
+        global.each do |m|
+          case m
+          when Mountain::PageCache
+            cached_static.push(m)
+          else
+            ordered.push(m)
+          end
+        end
+        cached_static.each do |m|
+          ordered.push(m)
+        end
+        ctx.response.status = 200
+        ctx.response.content_type = ""
+        ctx.response.body = ""
+        static_handler : Proc(Mountain::Context, Void) = proc do |c|
+          c.response.status = st
+          c.response.content_type = ct
+          c.response.body = bd
+        end
+        if ordered.length == 0
+          static_handler.call(ctx)
+        else
+          Mountain::Pipeline.run(ordered, ctx, static_handler)
+          finish_page_caches(ordered, ctx)
+        end
+        return
+      end
+    end
+
     idx = resolve_route(ctx)
     if idx < 0
       if ctx.path_matched
         ctx.response.status = 405
         ctx.text("Method Not Allowed")
         ctx.header("Allow", ctx.allowed_methods) if ctx.allowed_methods != ""
-      else
-        @not_found_handler.call(ctx)
+        return
       end
+      @not_found_handler.call(ctx)
       return
     end
     route = @router.routes[idx]
     global = @middleware_stack.to_a
-    if global.length == 0
-      Mountain::Pipeline.run(route.middlewares, ctx, route.handler)
-      return
-    end
+    route_mws = route.middlewares
     mws : Array(Mountain::Middleware) = []
+    cached : Array(Mountain::Middleware) = []
     global.each do |m|
+      case m
+      when Mountain::PageCache
+        cached.push(m)
+      else
+        mws.push(m)
+      end
+    end
+    route_mws.each do |m|
+      case m
+      when Mountain::PageCache
+        cached.push(m)
+      else
+        mws.push(m)
+      end
+    end
+    cached.each do |m|
       mws.push(m)
     end
-    route.middlewares.each do |m|
-      mws.push(m)
+    if mws.length == 0
+      route.handler.call(ctx) unless ctx.halted
+    else
+      Mountain::Pipeline.run(mws, ctx, route.handler)
+      finish_page_caches(mws, ctx)
     end
-    Mountain::Pipeline.run(mws, ctx, route.handler)
+  end
+
+  # Lets PageCache mirror a response to the runtime fast path after all
+  # middleware has run (so final headers are known).
+  def finish_page_caches(items : Array(Mountain::Middleware), ctx : Mountain::Context)
+    i = 0
+    while i < items.length
+      mw = items[i]
+      case mw
+      when Mountain::PageCache
+        mw.finish_fast_cache(ctx)
+      end
+      i = i + 1
+    end
   end
 
   # Returns the configured page-cache prefix, when PageCache is in use.

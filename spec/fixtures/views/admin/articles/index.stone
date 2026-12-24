@@ -1,0 +1,3 @@
+html do |h|
+  h.h1 "Admin " + @section
+end

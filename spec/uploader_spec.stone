@@ -1,5 +1,4 @@
 require "../src/mountain"
-require "./support/resource_actions_stub"
 require "std/image"
 require "./support/spec_helper"
 

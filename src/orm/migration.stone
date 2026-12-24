@@ -1,0 +1,201 @@
+# Rails-style migrations and schema_migrations tracking.
+#
+#   module CreateUsers
+#     include Mountain::Migration
+#
+#     def change
+#       create_table "users" do |t|
+#         t.string "email", null: false
+#         t.timestamps
+#       end
+#     end
+#   end
+#
+#   Mountain::Migrator.up("20261223000000", CreateUsers.new)
+#   Mountain::Migrator.down("20261223000000", CreateUsers.new)
+#
+# Block form is also available:
+#
+#   Mountain::Migrator.run("20261223000000") do |m|
+#     m.create_table "users" do |t|
+#       t.string "email"
+#     end
+#   end
+module Mountain::Migration
+  include Mountain::Schema::DSL
+
+  def up
+  end
+
+  # Default rollback for `change`-only migrations. Schema DSL calls are re-run
+  # in reverse mode (create_table -> drop_table, add_column -> remove_column,
+  # add_index -> remove_index, rename_* -> inverse rename).
+  def down
+    set_reversing(true)
+    change()
+    set_reversing(false)
+    true
+  end
+
+  def change
+    up()
+  end
+end
+
+module Mountain::Migrator
+
+  def self.dump_schema_after_change : Bool
+    return true unless Mountain::SchemaDumper.dump_after_migration?()
+    Mountain::SchemaDumper.dump_default()
+  end
+
+  # Runs all registered migrations (modules with a `version "..."` macro or a
+  # version inferred from `db/migrate/<timestamp>_<name>.stone`) in version
+  # order, then refreshes db/schema.stone like `rails db:migrate`.
+  def self.migrate_all : Bool
+    ok = MountainMigrationRegistry.migrate_all()
+    return false unless ok
+    Mountain::Migrator.dump_schema_after_change()
+  end
+
+  def self.migrate : Bool
+    Mountain::Migrator.migrate_all()
+  end
+
+  # Rolls back the most recent `steps` applied migrations and refreshes schema.
+  def self.rollback_steps(steps : Int = 1) : Bool
+    ok = MountainMigrationRegistry.rollback(steps)
+    return false unless ok
+    Mountain::Migrator.dump_schema_after_change()
+  end
+
+  def self.status : Array(String)
+    MountainMigrationRegistry.status()
+  end
+
+  def self.pending : Array(String)
+    MountainMigrationRegistry.pending()
+  end
+
+  def self.registered_versions : Array(String)
+    MountainMigrationRegistry.versions()
+  end
+
+  def self.table_name : String
+    "schema_migrations"
+  end
+
+  def self.ensure_table
+    Mountain::ORM.exec_value("create table if not exists " + Mountain::ORM.quote_ident(Mountain::Migrator.table_name()) + " (" + Mountain::ORM.quote_ident("version") + " text primary key not null)")
+    true
+  end
+
+  def self.applied?(version : String) : Bool
+    Mountain::Migrator.ensure_table()
+    sql = "select count(*) from " + Mountain::ORM.quote_ident(Mountain::Migrator.table_name()) + " where " + Mountain::ORM.quote_ident("version") + " = " + Mountain::ORM.sql_value(version)
+    Mountain::ORM.scalar_int(sql) > 0
+  end
+
+  def self.versions : Array(String)
+    Mountain::Migrator.ensure_table()
+    r = Mountain::ORM.query("select " + Mountain::ORM.quote_ident("version") + " from " + Mountain::ORM.quote_ident(Mountain::Migrator.table_name()) + " order by " + Mountain::ORM.quote_ident("version") + " asc")
+    out : Array(String) = []
+    i = 0
+    n = Mountain::DB.rows(r)
+    while i < n
+      out.push(Mountain::DB.get(r, i, 0))
+      i = i + 1
+    end
+    out
+  end
+
+  def self.current_version : String
+    Mountain::Migrator.ensure_table()
+    r = Mountain::ORM.query("select " + Mountain::ORM.quote_ident("version") + " from " + Mountain::ORM.quote_ident(Mountain::Migrator.table_name()) + " order by " + Mountain::ORM.quote_ident("version") + " desc limit 1")
+    return "" if Mountain::DB.rows(r) <= 0
+
+    Mountain::DB.get(r, 0, 0)
+  end
+
+  def self.record(version : String)
+    Mountain::Migrator.ensure_table()
+    Mountain::ORM.exec_value("insert or replace into " + Mountain::ORM.quote_ident(Mountain::Migrator.table_name()) + " (" + Mountain::ORM.quote_ident("version") + ") values (" + Mountain::ORM.sql_value(version) + ")")
+    true
+  end
+
+  def self.remove(version : String)
+    Mountain::Migrator.ensure_table()
+    Mountain::ORM.exec_value("delete from " + Mountain::ORM.quote_ident(Mountain::Migrator.table_name()) + " where " + Mountain::ORM.quote_ident("version") + " = " + Mountain::ORM.sql_value(version))
+    true
+  end
+
+  # Runs a migration module (including Mountain::Migration) if not applied.
+  def self.up(version : String, migration : T) : Bool forall T where T includes Mountain::Migration
+    Mountain::Migrator.ensure_table()
+    return false if Mountain::Migrator.applied?(version)
+    Mountain::ORM.exec_value("begin immediate")
+    begin
+      migration.change()
+      Mountain::Migrator.record(version)
+      Mountain::ORM.exec_value("commit")
+    rescue => e
+      Mountain::ORM.exec_value("rollback")
+      panic("Mountain::Migrator: migration " + version + " failed: " + e)
+    end
+    true
+  end
+
+  # Reverts an applied migration module by calling its `down` method.
+  def self.down(version : String, migration : T) : Bool forall T where T includes Mountain::Migration
+    Mountain::Migrator.ensure_table()
+    return false unless Mountain::Migrator.applied?(version)
+    Mountain::ORM.exec_value("begin immediate")
+    begin
+      migration.down()
+      Mountain::Migrator.remove(version)
+      Mountain::ORM.exec_value("commit")
+    rescue => e
+      Mountain::ORM.exec_value("rollback")
+      panic("Mountain::Migrator: rollback " + version + " failed: " + e)
+    end
+    true
+  end
+
+  def self.rollback(version : String, migration : T) : Bool forall T where T includes Mountain::Migration
+    Mountain::Migrator.down(version, migration)
+  end
+
+  # Block form migration: yields a schema DSL object and records the version.
+  def self.run(version : String) : Bool
+    Mountain::Migrator.ensure_table()
+    return false if Mountain::Migrator.applied?(version)
+    dsl = Mountain::Schema::DSL.new()
+    Mountain::ORM.exec_value("begin immediate")
+    begin
+      yield dsl
+      Mountain::Migrator.record(version)
+      Mountain::ORM.exec_value("commit")
+    rescue => e
+      Mountain::ORM.exec_value("rollback")
+      panic("Mountain::Migrator: migration " + version + " failed: " + e)
+    end
+    true
+  end
+
+  # Block form rollback: runs the block for an applied version and removes it.
+  def self.revert(version : String) : Bool
+    Mountain::Migrator.ensure_table()
+    return false unless Mountain::Migrator.applied?(version)
+    dsl = Mountain::Schema::DSL.new()
+    Mountain::ORM.exec_value("begin immediate")
+    begin
+      yield dsl
+      Mountain::Migrator.remove(version)
+      Mountain::ORM.exec_value("commit")
+    rescue => e
+      Mountain::ORM.exec_value("rollback")
+      panic("Mountain::Migrator: rollback " + version + " failed: " + e)
+    end
+    true
+  end
+end

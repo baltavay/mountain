@@ -1,6 +1,8 @@
 # Rails-style model lifecycle callbacks: validations, save, create, update,
 # destroy, commit/rollback, around callbacks, conditions, and skip helpers.
 module Mountain::ModelCallbacks
+  include Mountain::Validations
+
   model_cb_list : Array(Mountain::ModelCallback) = []
   model_around_list : Array(Mountain::AroundModelCallback) = []
   model_skip_list : Array(Mountain::ModelCallbackSkip) = []
@@ -17,6 +19,7 @@ module Mountain::ModelCallbacks
     return if @model_cb_ready
 
     @model_cb_ready = true
+    ensure_module_dsl
     configure_model_callbacks
   end
 
@@ -391,7 +394,7 @@ module Mountain::ModelCallbacks
   # Runs validation and create callbacks around `body`. `body` returns success.
   def perform_create(body : Proc(Bool),
     valid_proc : Proc(Bool) = proc do
-      true
+      valid?
     end) : Bool
     return false unless run_model_validation_callbacks(valid_proc)
 
@@ -401,7 +404,7 @@ module Mountain::ModelCallbacks
   # Runs validation and update callbacks around `body`. `body` returns success.
   def perform_update(body : Proc(Bool),
     valid_proc : Proc(Bool) = proc do
-      true
+      valid?
     end) : Bool
     return false unless run_model_validation_callbacks(valid_proc)
 

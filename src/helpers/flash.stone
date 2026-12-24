@@ -4,9 +4,8 @@ module Mountain::Flash
   # Appends a flash message div when `msg` is non-empty.
   def self.div(b : Int, kind : String, msg : String)
     if msg != ""
-      Mountain::HTML.raw(b, "<div data-controller=\"flash\" data-flash-type-value=\"" + kind + "\" data-flash-message-value=\"")
-      Mountain::HTML.txt(b, msg)
-      Mountain::HTML.raw(b, "\"></div>")
+      tag = "<div" + Mountain::HTML.tag_attr("data-controller", "flash") + Mountain::HTML.tag_attr("data-flash-type-value", kind) + Mountain::HTML.tag_attr("data-flash-message-value", msg) + "></div>"
+      Mountain::HTML.raw(b, tag)
     end
   end
 

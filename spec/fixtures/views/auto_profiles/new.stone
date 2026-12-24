@@ -1,0 +1,4 @@
+html do |h|
+  h.p flash_notice
+  h.p flash_alert
+end

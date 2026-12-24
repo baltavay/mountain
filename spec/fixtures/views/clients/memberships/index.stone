@@ -1,0 +1,3 @@
+html do |h|
+  h.p "Client " + @client_id
+end

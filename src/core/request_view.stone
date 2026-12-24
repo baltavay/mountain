@@ -1,0 +1,13 @@
+# Companion view template mixin for one controller action.
+# Each action has its own view module: for `ArticlesController#index`, define
+# `ArticlesIndexView` and `include Mountain::RequestView`; expose the rendered
+# template as `def render : String`. The view module is injected into the
+# controller by the Stone compiler on the same instance, so controller fields
+# (`@article`, `@items`, ...) set by actions are directly accessible in views.
+module Mountain::RequestView
+  include Mountain::View
+
+  def view_present? : Bool
+    true
+  end
+end

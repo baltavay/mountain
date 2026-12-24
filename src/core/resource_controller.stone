@@ -1,0 +1,8 @@
+# Rails-style resource controller with automatic companion-view inference.
+# `ArticlesController` automatically gets `ArticlesView`; actions are ordinary
+# Void methods and the router renders the companion view when the action did
+# not write a response.
+module Mountain::ResourceController
+  include Mountain::ControllerBase
+  include Mountain::ViewResourceActions
+end

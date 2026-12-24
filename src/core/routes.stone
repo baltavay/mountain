@@ -1,0 +1,392 @@
+# Rails-style route drawing DSL.
+#
+#   app.routes.draw do
+#     root "pages#home"
+#     get "/about", to: "pages#about"
+#     resources :articles, only: [:index, :show]
+#     namespace :admin do
+#       resources :users
+#     end
+#   end
+#
+# `to:` strings resolve by controller convention: `"pages#home"` calls
+# `PagesController#home`, `"admin/articles#show"` calls
+# `Admin::ArticlesController#show`. The Stone compiler generates the
+# name-to-controller dispatcher from concrete controllers in the program.
+module Mountain::Routes
+  def self.draw(app : Mountain::Application)
+    mapper = Mountain::Routes::Mapper.new(app, app.router, "")
+    yield mapper
+    true
+  end
+end
+
+module Mountain::Routes::Set
+  app : Mountain::Application
+
+  def initialize(@app : Mountain::Application)
+  end
+
+  def draw
+    mapper = Mountain::Routes::Mapper.new(@app, @app.router, "")
+    yield mapper
+    true
+  end
+end
+
+module Mountain::Routes::Mapper
+  app : Mountain::Application
+  router : Mountain::Router
+  controller_scope : String
+  resource_controller : String
+  resource_path : String
+  collection_router : Mountain::Router
+  scope_only : String
+  scope_except : String
+
+  def initialize(@app : Mountain::Application, @router : Mountain::Router,
+    @controller_scope : String = "", @resource_controller : String = "",
+    @resource_path : String = "",
+    @collection_router : Mountain::Router = Mountain::Router.new(""),
+    @scope_only : String = "", @scope_except : String = "")
+  end
+
+  def strip_slashes(value : String) : String
+    out = value
+    while out.starts_with("/")
+      out = out.substring(1, out.length - 1)
+    end
+    while out.ends_with("/")
+      out = out.substring(0, out.length - 1)
+    end
+    out
+  end
+
+  def normalize_path(path : String) : String
+    return "/" if path == ""
+    return path if path.starts_with("/")
+    "/" + path
+  end
+
+  def split_csv(value : String) : Array(String)
+    out : Array(String) = []
+    rest = value
+    guard = 0
+    while rest != "" && guard < 100
+      comma = rest.index_of(",")
+      part = rest
+      part = rest.substring(0, comma) if comma >= 0
+      trimmed = part.strip
+      out.push(trimmed) if trimmed != ""
+      break if comma < 0
+      rest = rest.substring(comma + 1, rest.length - comma - 1)
+      guard = guard + 1
+    end
+    out
+  end
+
+  def csv_intersect(a : String, b : String) : String
+    return b if a == ""
+    return a if b == ""
+    out = ""
+    split_csv(a).each do |name|
+      if Mountain::Params.csv_has(b, name)
+        out = out == "" ? name : out + "," + name
+      end
+    end
+    out
+  end
+
+  def csv_union(a : String, b : String) : String
+    return a if b == ""
+    return b if a == ""
+    a + "," + b
+  end
+
+  def effective_only(only : String) : String
+    return only if @scope_only == ""
+    return @scope_only if only == ""
+    csv_intersect(@scope_only, only)
+  end
+
+  def effective_except(except : String) : String
+    csv_union(@scope_except, except)
+  end
+
+  def singularize_segment(value : String) : String
+    seg = value
+    last_slash = 0
+    i = 0
+    while i < value.length
+      last_slash = i + 1 if value.byte_at(i) == 47
+      i = i + 1
+    end
+    if last_slash > 0
+      seg = value.substring(last_slash, value.length - last_slash)
+    end
+    if seg.ends_with("ies") && seg.length > 3
+      return seg.substring(0, seg.length - 3) + "y"
+    end
+    if seg.ends_with("s") && seg.length > 1
+      return seg.substring(0, seg.length - 1)
+    end
+    seg
+  end
+
+  def dashes_to_underscores(value : String) : String
+    out = ""
+    i = 0
+    while i < value.length
+      if value.byte_at(i) == 45
+        out = out + "_"
+      else
+        out = out + value.substring(i, 1)
+      end
+      i = i + 1
+    end
+    out
+  end
+
+  def target_controller(name : String, controller : String) : String
+    return strip_slashes(controller) if controller != ""
+    clean = dashes_to_underscores(strip_slashes(name))
+    return clean if @controller_scope == ""
+    @controller_scope + "/" + clean
+  end
+
+  def register(methods : String, pattern : String, target : String)
+    register_with_router(@router, methods, pattern, target)
+  end
+
+  def register_on(on : String, methods : String, pattern : String, target : String)
+    target_router = @router
+    target_router = @collection_router if on == "collection"
+    register_with_router(target_router, methods, pattern, target)
+  end
+
+  def register_with_router(target_router : Mountain::Router, methods : String,
+    pattern : String, target : String)
+    hash = target.index_of("#")
+    controller = target
+    action = "index"
+    if hash >= 0
+      controller = target.substring(0, hash)
+      action = target.substring(hash + 1, target.length - hash - 1)
+    end
+    target_router.add(methods, normalize_path(pattern), proc do |ctx|
+      unless Mountain::Routes::Dispatcher.dispatch(controller, action, ctx)
+        ctx.response.status = 404
+        ctx.text("Not Found")
+      end
+    end)
+  end
+
+  def resolve_target(pattern : String, to : String, controller : String,
+    action : String) : String
+    if to != ""
+      if to.index_of("#") >= 0
+        return to
+      end
+      ctrl = controller
+      ctrl = @resource_controller if ctrl == ""
+      if ctrl != ""
+        return ctrl + "#" + to
+      end
+      return to
+    end
+    if controller != ""
+      act = action
+      act = "index" if act == ""
+      return controller + "#" + act
+    end
+    if action != ""
+      ctrl = @resource_controller
+      ctrl = @controller_scope if ctrl == ""
+      if ctrl != ""
+        return ctrl + "#" + action
+      end
+      return action
+    end
+    clean = strip_slashes(pattern)
+    if @resource_controller != "" && clean != "" && clean.index_of("/") < 0
+      return @resource_controller + "#" + clean
+    end
+    if @controller_scope != ""
+      return @controller_scope + "#index"
+    end
+    ""
+  end
+
+  def root(to : String = "", controller : String = "", action : String = "")
+    get("/", to, controller, action)
+  end
+
+  def get(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "GET HEAD", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def head(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "HEAD", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def post(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "POST", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def put(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "PUT", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def patch(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "PATCH", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def delete(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "DELETE", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def options(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "OPTIONS", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def match(pattern : String, to : String = "", via : String = "GET",
+    controller : String = "", action : String = "", on : String = "")
+    methods = via
+    if methods == "all" || methods == "any"
+      methods = "*"
+    end
+    register_on(on, methods, pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def any(pattern : String, to : String = "", controller : String = "",
+    action : String = "", on : String = "")
+    register_on(on, "*", pattern, resolve_target(pattern, to, controller, action))
+  end
+
+  def scope(path : String = "", only : String = "", except : String = "",
+    as : String = "")
+    prefix = normalize_path(path)
+    child_collection = @collection_router.scope(prefix)
+    child = Mountain::Routes::Mapper.new(@app, @router.scope(prefix),
+      @controller_scope, @resource_controller, @resource_path, child_collection,
+      effective_only(only), effective_except(except))
+    yield child
+  end
+
+  def namespace(name : String, path : String = "", as : String = "",
+    only : String = "", except : String = "")
+    clean = strip_slashes(name)
+    route_clean = path != "" ? strip_slashes(path) : clean
+    child_scope = clean
+    if @controller_scope != "" && clean != ""
+      child_scope = @controller_scope + "/" + clean
+    end
+    prefix = route_clean == "" ? "/" : "/" + route_clean
+    child_collection = @collection_router.scope(prefix)
+    child = Mountain::Routes::Mapper.new(@app, @router.scope(prefix), child_scope,
+      @resource_controller, @resource_path, child_collection,
+      effective_only(only), effective_except(except))
+    yield child
+  end
+
+  def member
+    child = Mountain::Routes::Mapper.new(@app, @router, @controller_scope,
+      @resource_controller, @resource_path, @collection_router,
+      @scope_only, @scope_except)
+    yield child
+  end
+
+  def collection
+    child = Mountain::Routes::Mapper.new(@app, @collection_router, @controller_scope,
+      @resource_controller, @resource_path, @collection_router,
+      @scope_only, @scope_except)
+    yield child
+  end
+
+  def resources(name : String, only : String = "", except : String = "",
+    param : String = "id", controller : String = "", path : String = "",
+    as : String = "",
+    nested : Proc(Mountain::Routes::Mapper, Void) = proc do |r|
+    end)
+    split_csv(name).each do |res_name|
+      draw_resources_one(res_name, effective_only(only), effective_except(except),
+        param, controller, path, nested)
+    end
+  end
+
+  def draw_resources_one(name : String, only : String, except : String,
+    param : String, controller : String, path_override : String,
+    nested : Proc(Mountain::Routes::Mapper, Void))
+    base_path = normalize_path(name)
+    base_path = normalize_path(path_override) if path_override != ""
+    ctrl = target_controller(name, controller)
+    member_path = "/:" + param
+    if Mountain::Router.action_enabled("index", only, except)
+      register("GET HEAD", base_path, ctrl + "#index")
+    end
+    if Mountain::Router.action_enabled("new", only, except)
+      register("GET HEAD", Mountain::Params.join_path(base_path, "/new"), ctrl + "#new")
+    end
+    if Mountain::Router.action_enabled("create", only, except)
+      register("POST", base_path, ctrl + "#create")
+    end
+    if Mountain::Router.action_enabled("edit", only, except)
+      register("GET HEAD", Mountain::Params.join_path(base_path, member_path + "/edit"), ctrl + "#edit")
+    end
+    if Mountain::Router.action_enabled("show", only, except)
+      register("GET HEAD", Mountain::Params.join_path(base_path, member_path), ctrl + "#show")
+    end
+    if Mountain::Router.action_enabled("update", only, except)
+      register("PATCH PUT", Mountain::Params.join_path(base_path, member_path), ctrl + "#update")
+    end
+    if Mountain::Router.action_enabled("destroy", only, except)
+      register("DELETE", Mountain::Params.join_path(base_path, member_path), ctrl + "#destroy")
+    end
+    child_param = dashes_to_underscores(singularize_segment(strip_slashes(name))) + "_id"
+    child_path = base_path + "/:" + child_param
+    child_collection = @router.scope(base_path)
+    child = Mountain::Routes::Mapper.new(@app, @router.scope(child_path), @controller_scope,
+      ctrl, base_path, child_collection, @scope_only, @scope_except)
+    nested.call(child)
+  end
+
+  def resource(name : String, only : String = "", except : String = "",
+    controller : String = "", path : String = "", as : String = "",
+    nested : Proc(Mountain::Routes::Mapper, Void) = proc do |r|
+    end)
+    base_path = normalize_path(name)
+    base_path = normalize_path(path) if path != ""
+    ctrl = target_controller(name, controller)
+    act_only = effective_only(only)
+    act_except = effective_except(except)
+    if Mountain::Router.action_enabled("show", act_only, act_except)
+      register("GET HEAD", base_path, ctrl + "#show")
+    end
+    if Mountain::Router.action_enabled("new", act_only, act_except)
+      register("GET HEAD", Mountain::Params.join_path(base_path, "/new"), ctrl + "#new")
+    end
+    if Mountain::Router.action_enabled("create", act_only, act_except)
+      register("POST", base_path, ctrl + "#create")
+    end
+    if Mountain::Router.action_enabled("edit", act_only, act_except)
+      register("GET HEAD", Mountain::Params.join_path(base_path, "/edit"), ctrl + "#edit")
+    end
+    if Mountain::Router.action_enabled("update", act_only, act_except)
+      register("PATCH PUT", base_path, ctrl + "#update")
+    end
+    if Mountain::Router.action_enabled("destroy", act_only, act_except)
+      register("DELETE", base_path, ctrl + "#destroy")
+    end
+    child_router = @router.scope(base_path)
+    child = Mountain::Routes::Mapper.new(@app, child_router, @controller_scope,
+      ctrl, base_path, child_router, @scope_only, @scope_except)
+    nested.call(child)
+  end
+end

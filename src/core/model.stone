@@ -213,7 +213,7 @@ module Mountain::Model
   # Runs validation and callbacks, then inserts `attrs`.
   def create_attributes(attrs : Hash(String, String)) : Int
     ok = run_model_validation_callbacks(proc do
-      validate
+      valid?
     end)
     return 0 unless ok
 
@@ -230,7 +230,7 @@ module Mountain::Model
   # Runs validation and callbacks, then updates row `id` with `attrs`.
   def update_attributes_with_callbacks(id : Int, attrs : Hash(String, String)) : Bool
     ok = run_model_validation_callbacks(proc do
-      validate
+      valid?
     end)
     return false unless ok
 
@@ -246,9 +246,9 @@ module Mountain::Model
     end)
   end
 
-  # Overridable validation hook used by `create_attributes`.
-  def validate : Bool
-    true
+  # Overridable custom validation hook. Declarative rules are added with
+  # `Mountain::Validations#validates` at module level.
+  def validate_record
   end
 
   # Returns the number of rows in a result handle.

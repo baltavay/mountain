@@ -1,0 +1,238 @@
+# ActiveRecord-style ORM runtime helpers for Mountain::Record models.
+#
+# Models include `Mountain::Record` and declare typed fields; the Stone
+# compiler injects per-model hooks (row loading, column metadata, persistence)
+# while this module owns connection handling, SQL building and conversions.
+module Mountain::ORM
+
+  # Returns the active SQLite handle. `Mountain::ORM.configure(handle)`
+  # overrides; otherwise the handle configured through `Std::App` is used.
+  def self.connection : Int
+    configured = Std::Process.get("mountain.orm.db")
+    if configured.some? && configured.value != ""
+      handle = configured.value.to_i
+      return handle if handle > 0
+    end
+    Std::App.db()
+  end
+
+  def self.configure(handle : Int)
+    Std::Process.put("mountain.orm.db", "#{handle}")
+  end
+
+  def self.disconnect
+    Std::Process.erase("mountain.orm.db")
+  end
+
+  def self.db : Int
+    handle = Mountain::ORM.connection
+    panic("Mountain::ORM: no database connection configured") if handle <= 0
+    handle
+  end
+
+  def self.query(sql : String) : Int
+    result = Std::Sqlite.query(Mountain::ORM.db(), sql)
+    if result.ok?
+      return result.value
+    end
+    panic("Mountain::ORM: " + result.error)
+  end
+
+  def self.exec(sql : String) : Bool
+    result = Std::Sqlite.exec(Mountain::ORM.db(), sql)
+    result.ok?
+  end
+
+  def self.exec_value(sql : String) : Int
+    result = Std::Sqlite.exec(Mountain::ORM.db(), sql)
+    if result.ok?
+      return result.value
+    end
+    panic("Mountain::ORM: " + result.error)
+  end
+
+  def self.scalar_int(sql : String) : Int
+    Mountain::DB.scalar_int(Mountain::ORM.db(), sql)
+  end
+
+  def self.quote_ident(name : String) : String
+    out = "\""
+    i = 0
+    while i < name.length
+      if name.byte_at(i) == 34
+        out = out + "\"\""
+      else
+        out = out + name.substring(i, 1)
+      end
+      i = i + 1
+    end
+    out + "\""
+  end
+
+  def self.sql_value(value : String) : String
+    Std::Sqlite.quote(value)
+  end
+
+  def self.sql_int(value : Int) : String
+    "#{value}"
+  end
+
+  def self.int_to_str(value : Int) : String
+    "#{value}"
+  end
+
+  def self.float_to_str(value : Float) : String
+    "#{value}"
+  end
+
+  def self.bool_to_str(value : Bool) : String
+    value ? "1" : "0"
+  end
+
+  def self.str_to_bool(value : String) : Bool
+    v = value.strip.downcase
+    v == "1" || v == "true" || v == "on" || v == "yes"
+  end
+
+  def self.str_to_float(value : String) : Float
+    return 0.0 if value.strip == ""
+    parsed = Std::Json.parse(value.strip)
+    if parsed.ok?
+      node = parsed.value
+      if Std::Json.is_float(node) || Std::Json.is_int(node)
+        return Std::Json.as_float(node)
+      end
+    end
+    0.0
+  end
+
+  def self.cell_float(res : Int, row : Int, col : Int) : Float
+    Mountain::ORM.str_to_float(Mountain::DB.get(res, row, col))
+  end
+
+  def self.now_string : String
+    Mountain::DB.scalar(Mountain::ORM.db(), "select strftime('%Y-%m-%d %H:%M:%f','now')")
+  end
+
+  # Builds a SQL condition from a column => value hash. Column names are
+  # quoted identifiers; values are SQL literals.
+  def self.reverse_order_part(part : String) : String
+    p = part.strip
+    return "" if p == ""
+    if p.ends_with(" desc")
+      return p.substring(0, p.length - 5).strip + " asc"
+    end
+    if p.ends_with(" asc")
+      return p.substring(0, p.length - 4).strip + " desc"
+    end
+    p + " desc"
+  end
+
+  def self.reverse_order(order : String) : String
+    return "id desc" if order.strip == ""
+    out = ""
+    rest = order
+    guard = 0
+    while rest != "" && guard < 100
+      comma = rest.index_of(",")
+      part = rest
+      if comma >= 0
+        part = rest.substring(0, comma)
+        rest = rest.substring(comma + 1, rest.length - comma - 1)
+      else
+        rest = ""
+      end
+      piece = Mountain::ORM.reverse_order_part(part)
+      if piece != ""
+        out = out + ", " if out != ""
+        out = out + piece
+      end
+      guard = guard + 1
+    end
+    out == "" ? "id desc" : out
+  end
+
+  def self.conditions_sql(attrs : Hash(String, String)) : String
+    out = ""
+    attrs.each do |column, value|
+      out = out + " and " if out != ""
+      out = out + Mountain::ORM.quote_ident(column) + " = " + Mountain::ORM.sql_value(value)
+    end
+    out == "" ? "1 = 1" : out
+  end
+
+  def self.select_sql(table : String, columns : String, conditions : String = "",
+    order : String = "id asc", limit : Int = 0, offset : Int = 0) : String
+    sql = "select " + columns + " from " + Mountain::ORM.quote_ident(table)
+    if conditions.strip != ""
+      sql = sql + " where " + conditions
+    end
+    if order.strip != ""
+      sql = sql + " order by " + order
+    end
+    if limit > 0
+      sql = sql + " limit " + Mountain::ORM.int_to_str(limit)
+      if offset > 0
+        sql = sql + " offset " + Mountain::ORM.int_to_str(offset)
+      end
+    elsif offset > 0
+      sql = sql + " limit -1 offset " + Mountain::ORM.int_to_str(offset)
+    end
+    sql
+  end
+
+  def self.select(table : String, columns : String, conditions : String = "",
+    order : String = "id asc", limit : Int = 0, offset : Int = 0) : Int
+    Mountain::ORM.query(Mountain::ORM.select_sql(table, columns, conditions, order, limit, offset))
+  end
+
+  def self.count_records(table : String, conditions : String = "") : Int
+    sql = "select count(*) from " + Mountain::ORM.quote_ident(table)
+    if conditions.strip != ""
+      sql = sql + " where " + conditions
+    end
+    Mountain::ORM.scalar_int(sql)
+  end
+
+  def self.insert_record(table : String, columns : Array(String),
+    attrs : Hash(String, String), primary_key : String = "id") : Int
+    cols = ""
+    vals = ""
+    columns.each do |column|
+      next unless attrs.has?(column)
+      value = attrs[column]
+      next if column == primary_key && (value == "0" || value == "")
+      cols = cols + ", " if cols != ""
+      vals = vals + ", " if vals != ""
+      cols = cols + Mountain::ORM.quote_ident(column)
+      vals = vals + Mountain::ORM.sql_value(value)
+    end
+    if cols == ""
+      Mountain::ORM.exec_value("insert into " + Mountain::ORM.quote_ident(table) + " default values")
+      return Mountain::ORM.scalar_int("select last_insert_rowid()")
+    end
+    sql = "insert into " + Mountain::ORM.quote_ident(table) + " (" + cols + ") values (" + vals + ") returning " + Mountain::ORM.quote_ident(primary_key)
+    Mountain::ORM.scalar_int(sql)
+  end
+
+  def self.update_record(table : String, columns : Array(String),
+    attrs : Hash(String, String), primary_key : String, primary_value : Int) : Bool
+    return false if primary_value <= 0
+    sets = ""
+    columns.each do |column|
+      next if column == primary_key
+      next unless attrs.has?(column)
+      sets = sets + ", " if sets != ""
+      sets = sets + Mountain::ORM.quote_ident(column) + " = " + Mountain::ORM.sql_value(attrs[column])
+    end
+    return false if sets == ""
+    sql = "update " + Mountain::ORM.quote_ident(table) + " set " + sets + " where " + Mountain::ORM.quote_ident(primary_key) + " = " + Mountain::ORM.sql_int(primary_value)
+    Mountain::ORM.exec(sql)
+  end
+
+  def self.delete_record(table : String, primary_key : String, primary_value : Int) : Bool
+    return false if primary_value <= 0
+    sql = "delete from " + Mountain::ORM.quote_ident(table) + " where " + Mountain::ORM.quote_ident(primary_key) + " = " + Mountain::ORM.sql_int(primary_value)
+    Mountain::ORM.exec(sql)
+  end
+end

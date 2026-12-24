@@ -1,0 +1,40 @@
+# Wrapper returned by polymorphic belongs_to associations.
+#
+# Stone has statically typed methods and no union/module value types, so a
+# polymorphic belongs_to cannot choose a concrete return type at compile time.
+# The compiler dispatches through all Mountain::Record models and returns this
+# wrapper carrying the target type, id, and column attributes.
+module Mountain::PolymorphicRecord
+  record_type : String = ""
+  record_id : Int = 0
+  data : Hash(String, String) = {}
+
+  def initialize(@record_type : String, @record_id : Int,
+    @data : Hash(String, String) = {})
+  end
+
+  def persisted? : Bool
+    @record_id > 0
+  end
+
+  def new_record? : Bool
+    !persisted?
+  end
+
+  def type_name : String
+    @record_type
+  end
+
+  def id : Int
+    @record_id
+  end
+
+  def attributes : Hash(String, String)
+    @data
+  end
+
+  def get(name : String) : String
+    return @data[name] if @data.has?(name)
+    ""
+  end
+end

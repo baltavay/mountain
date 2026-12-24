@@ -1,0 +1,267 @@
+# Rails-style model/form validations.
+#
+# Include in a model or form object and declare rules at module level:
+#
+#   module Article
+#     include Mountain::Model
+#     validates :name, presence: true, length_max: 200
+#     validates :email, presence: true, email: true, if: proc { @send_email }
+#   end
+#
+# The object supplies field values through `read_validation_attribute`.
+# `Mountain::Form` implements that over its attributes hash.
+module Mountain::Validations
+  include Mountain::ModuleDSL
+  validation_rules : Array(Proc(Void)) = []
+  validation_errors : Mountain::ValidationErrors = Mountain::ValidationErrors.new
+  validations_configured : Bool = false
+
+  # Override to declare validations.
+  def configure_validations
+  end
+
+  # Override in models/forms with typed fields. Forms inherit an
+  # attributes-hash implementation from Mountain::Form.
+  def read_validation_attribute(name : String) : String
+    ""
+  end
+
+  def ensure_validations
+    return if @validations_configured
+
+    @validations_configured = true
+    ensure_module_dsl
+    configure_validations
+  end
+
+  def errors : Mountain::ValidationErrors
+    ensure_validations
+    @validation_errors
+  end
+
+  def valid? : Bool
+    ensure_validations
+    @validation_errors.clear
+    @validation_rules.each do |rule|
+      rule.call
+    end
+    validate_record
+    @validation_errors.empty?
+  end
+
+  def invalid? : Bool
+    !valid?
+  end
+
+  def validate_record
+  end
+
+  def validate_with(handler : Proc(Void))
+    ensure_validations
+    @validation_rules.push(handler)
+  end
+
+  # Rails-like declarative validator.
+  #
+  # Supported options: presence, absence, length_min, length_max,
+  # email, phone, inclusion, confirmation, acceptance, if_condition,
+  # unless_condition, message.
+  def validates(field : Symbol,
+    presence : Bool = false,
+    absence : Bool = false,
+    length_min : Int = -1,
+    length_max : Int = -1,
+    email : Bool = false,
+    phone : Bool = false,
+    inclusion : Array(String) = [],
+    confirmation : Bool = false,
+    acceptance : Bool = false,
+    if_condition : Proc(Bool) = proc do
+      true
+    end,
+    unless_condition : Proc(Bool) = proc do
+      false
+    end,
+    message : String = "")
+    ensure_validations
+    name = field.to_s
+    if presence
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition) && read_validation_attribute(name).strip == ""
+          @validation_errors.add(name, mountain_validation_message(message, "can't be blank"))
+        end
+      end)
+    end
+    if absence
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition) && read_validation_attribute(name).strip != ""
+          @validation_errors.add(name, mountain_validation_message(message, "must be blank"))
+        end
+      end)
+    end
+    if length_min >= 0
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition)
+          v = read_validation_attribute(name)
+          if v.length < length_min
+            fallback = "is too short (minimum is " + mountain_int_str(length_min) + " characters)"
+            @validation_errors.add(name, mountain_validation_message(message, fallback))
+          end
+        end
+      end)
+    end
+    if length_max >= 0
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition)
+          v = read_validation_attribute(name)
+          if v.length > length_max
+            fallback = "is too long (maximum is " + mountain_int_str(length_max) + " characters)"
+            @validation_errors.add(name, mountain_validation_message(message, fallback))
+          end
+        end
+      end)
+    end
+    if email
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition) && !mountain_valid_email?(read_validation_attribute(name))
+          @validation_errors.add(name, mountain_validation_message(message, "is invalid"))
+        end
+      end)
+    end
+    if phone
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition) && !mountain_valid_phone?(read_validation_attribute(name))
+          @validation_errors.add(name, mountain_validation_message(message, "is invalid"))
+        end
+      end)
+    end
+    if inclusion.length > 0
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition) && !mountain_in_array?(inclusion, read_validation_attribute(name))
+          @validation_errors.add(name, mountain_validation_message(message, "is not included in the list"))
+        end
+      end)
+    end
+    if confirmation
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition) && read_validation_attribute(name) != read_validation_attribute(name + "_confirmation")
+          @validation_errors.add(name, mountain_validation_message(message, "doesn't match confirmation"))
+        end
+      end)
+    end
+    if acceptance
+      @validation_rules.push(proc do
+        if mountain_validation_enabled?(if_condition, unless_condition)
+          v = read_validation_attribute(name).strip.downcase
+          unless v == "1" || v == "true" || v == "on" || v == "yes"
+            @validation_errors.add(name, mountain_validation_message(message, "must be accepted"))
+          end
+        end
+      end)
+    end
+  end
+
+  def mountain_validation_enabled?(if_condition : Proc(Bool), unless_condition : Proc(Bool)) : Bool
+    if_condition.call && !unless_condition.call
+  end
+
+  def mountain_validation_message(message : String, fallback : String) : String
+    message != "" ? message : fallback
+  end
+
+  def mountain_int_str(n : Int) : String
+    s = ""
+    neg = n < 0
+    v = neg ? -n : n
+    if v == 0
+      return "0"
+    end
+    while v > 0
+      d = v % 10
+      s = mountain_digit_char(d) + s
+      v = v / 10
+    end
+    neg ? "-" + s : s
+  end
+
+  def mountain_digit_char(d : Int) : String
+    return "0" if d == 0
+    return "1" if d == 1
+    return "2" if d == 2
+    return "3" if d == 3
+    return "4" if d == 4
+    return "5" if d == 5
+    return "6" if d == 6
+    return "7" if d == 7
+    return "8" if d == 8
+
+    "9"
+  end
+
+  def mountain_in_array?(values : Array(String), value : String) : Bool
+    values.each do |v|
+      return true if v == value
+    end
+    false
+  end
+
+  def mountain_valid_phone?(phone : String) : Bool
+    return false if phone == "" || phone.length > 32
+    return false if phone.length < 7
+    digits = 0
+    i = 0
+    while i < phone.length
+      c = phone.byte_at(i)
+      if c >= 48 && c <= 57
+        digits = digits + 1
+      elsif c != 32 && c != 43 && c != 45 && c != 40 && c != 41
+        return false
+      end
+      i = i + 1
+    end
+    digits >= 7 && digits <= 15
+  end
+
+  def mountain_colon_byte
+    58
+  end
+
+  def mountain_at_byte
+    64
+  end
+
+  def mountain_dot_byte
+    46
+  end
+
+  def mountain_space_byte
+    32
+  end
+
+  def mountain_del_byte
+    127
+  end
+
+  def mountain_valid_email?(email : String) : Bool
+    return false if email == "" || email.length > 254
+    at = -1
+    at_count = 0
+    i = 0
+    while i < email.length
+      c = email.byte_at(i)
+      return false if c <= 32 || c == 127
+      if c == 64
+        at = i
+        at_count = at_count + 1
+      end
+      i = i + 1
+    end
+    return false if at_count != 1 || at <= 0 || at >= email.length - 1
+
+    domain = email.substring(at + 1, email.length - at - 1)
+    dot = domain.index_of(".")
+    return false if dot <= 0 || dot >= domain.length - 1
+
+    true
+  end
+end

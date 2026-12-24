@@ -5,9 +5,24 @@ module Mountain::ContextAccessor
     @ctx
   end
 
-  # Returns the request parameter bag (path, query, then form).
+  # Returns the merged nested request parameter bag (path, query, form, JSON).
   def params : Mountain::ActionParams
-    Mountain::ActionParams.new(@ctx)
+    @ctx.params
+  end
+
+  # Returns the Rails-style request object.
+  def request : Mountain::Request
+    @ctx.request
+  end
+
+  # Returns the Rails-style cookie jar (plain, `.signed`, `.encrypted`).
+  def cookies : Mountain::Cookies
+    Mountain::Cookies.new(@ctx)
+  end
+
+  # Returns the cookie-backed session hash (`session[:key]`).
+  def session : Mountain::SessionStore
+    Mountain::SessionStore.new(@ctx, @ctx.session_cookie_name)
   end
 
   # Returns a request-scoped attribute (for example `page_title`).
@@ -20,5 +35,18 @@ module Mountain::ContextAccessor
   def set_context_attr(name : String, value : String) : String
     @ctx.set_attr(name, value)
     ""
+  end
+
+  # Returns a request-scoped flash message (`notice` or `alert`).
+  def flash(kind : String) : String
+    @ctx.attr("mountain.flash." + kind)
+  end
+
+  def flash_notice : String
+    flash("notice")
+  end
+
+  def flash_alert : String
+    flash("alert")
   end
 end

@@ -1,0 +1,253 @@
+# Rails-style cookie jars: plain, signed, and encrypted.
+#
+# Controllers and views access these through `cookies`:
+#   cookies[:name]
+#   cookies[:name] = "value"
+#   cookies.delete(:name)
+#   cookies.signed[:session_id]
+#   cookies.signed.permanent[:session_id] = "123"
+#   cookies.encrypted[:token]
+module Mountain::Cookies
+  ctx : Mountain::Context
+
+  def initialize(@ctx : Mountain::Context)
+  end
+
+  # Returns true when responses for this request should use the Secure flag.
+  def self.secure_request?(ctx : Mountain::Context) : Bool
+    req = ctx.request
+    return true if req.ssl?
+
+    host = req.host.downcase
+    return false if host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host.ends_with(".localhost")
+
+    false
+  end
+
+  # Returns a signed cookie jar (HMAC-SHA256).
+  def signed : Mountain::SignedCookies
+    Mountain::SignedCookies.new(@ctx, @ctx.secret_key_base, false)
+  end
+
+  # Returns an encrypted cookie jar (AES-256-GCM).
+  def encrypted : Mountain::EncryptedCookies
+    Mountain::EncryptedCookies.new(@ctx, @ctx.secret_key_base, false)
+  end
+
+  # Reads a plain cookie value.
+  def get(name : Symbol) : String
+    @ctx.cookie(name.to_s)
+  end
+
+  # Compiler dispatch for `cookies[:name]`.
+  def index_get(name : Symbol) : String
+    get(name)
+  end
+
+  # Writes a plain cookie value.
+  def set(name : Symbol, value : String, path : String = "/", max_age : Int = -1,
+    http_only : Bool = true, secure : Bool = false, same_site : String = "Lax") : String
+    secure_flag = secure || Mountain::Cookies.secure_request?(@ctx)
+    @ctx.set_cookie(name.to_s, value, path, max_age, http_only, secure_flag, same_site, "")
+    value
+  end
+
+  # Compiler dispatch for `cookies[:name] = value`.
+  def index_set(name : Symbol, value : String) : String
+    set(name, value)
+  end
+
+  # Expires a cookie.
+  def delete(name : Symbol, path : String = "/") : String
+    @ctx.set_cookie(name.to_s, "", path, 0, true, Mountain::Cookies.secure_request?(@ctx), "Lax", "")
+    ""
+  end
+end
+
+# Signed cookie jar using HMAC-SHA256 over the raw value.
+module Mountain::SignedCookies
+  ctx : Mountain::Context
+  secret : String
+  permanent_flag : Bool
+
+  def initialize(@ctx : Mountain::Context, @secret : String, @permanent_flag : Bool = false)
+  end
+
+  # Returns a jar whose writes use a long-lived Max-Age.
+  def permanent : Mountain::SignedCookies
+    Mountain::SignedCookies.new(@ctx, @secret, true)
+  end
+
+  def self.separator(raw : String) : Int
+    i = raw.length - 2
+    while i >= 0
+      if raw.byte_at(i) == 45 && raw.byte_at(i + 1) == 45
+        return i
+      end
+      i = i - 1
+    end
+    -1
+  end
+
+  def get(name : String) : String
+    raw = @ctx.cookie(name)
+    return "" if raw == ""
+
+    sep = Mountain::SignedCookies.separator(raw)
+    return "" if sep < 0
+
+    value = raw.substring(0, sep)
+    sig = raw.substring(sep + 2, raw.length - sep - 2)
+    expected = Std::Crypto.hmac_sha256_hex(@secret, value)
+    return "" unless Mountain::Session.constant_time_equal(sig, expected)
+
+    value
+  end
+
+  def index_get(name : Symbol) : String
+    get(name.to_s)
+  end
+
+  def set(name : Symbol, value : String, max_age : Int = -1) : String
+    set_named(name.to_s, value, max_age)
+  end
+
+  def set_named(name : String, value : String, max_age : Int = -1) : String
+    sig = Std::Crypto.hmac_sha256_hex(@secret, value)
+    signed_value = value + "--" + sig
+    lifetime = max_age
+    lifetime = 63_072_000 if @permanent_flag && max_age < 0
+    @ctx.set_cookie(name, signed_value, "/", lifetime, true,
+      Mountain::Cookies.secure_request?(@ctx), "Lax", "")
+    value
+  end
+
+  def index_set(name : Symbol, value : String) : String
+    set(name, value)
+  end
+
+  def delete(name : Symbol) : String
+    @ctx.set_cookie(name.to_s, "", "/", 0, true, Mountain::Cookies.secure_request?(@ctx), "Lax", "")
+    ""
+  end
+end
+
+# Encrypted cookie jar using AES-256-GCM (`nonce.cipher` base64).
+module Mountain::EncryptedCookies
+  ctx : Mountain::Context
+  secret : String
+  permanent_flag : Bool
+
+  def initialize(@ctx : Mountain::Context, @secret : String, @permanent_flag : Bool = false)
+  end
+
+  def permanent : Mountain::EncryptedCookies
+    Mountain::EncryptedCookies.new(@ctx, @secret, true)
+  end
+
+  def get(name : String) : String
+    raw = @ctx.cookie(name)
+    return "" if raw == ""
+
+    dot = raw.index_of(".")
+    return "" if dot <= 0
+
+    nonce = raw.substring(0, dot)
+    encoded = raw.substring(dot + 1, raw.length - dot - 1)
+    cipher = Std::Crypto.base64_decode(encoded)
+    return "" if cipher == ""
+
+    Std::Crypto.aes_decrypt(@secret, nonce, cipher)
+  end
+
+  def index_get(name : Symbol) : String
+    get(name.to_s)
+  end
+
+  def set(name : Symbol, value : String, max_age : Int = -1) : String
+    set_named(name.to_s, value, max_age)
+  end
+
+  def set_named(name : String, value : String, max_age : Int = -1) : String
+    nonce = Std::Crypto.random_hex(16)
+    cipher = Std::Crypto.aes_encrypt(@secret, nonce, value)
+    encoded = nonce + "." + Std::Crypto.base64_encode(cipher)
+    lifetime = max_age
+    lifetime = 63_072_000 if @permanent_flag && max_age < 0
+    @ctx.set_cookie(name, encoded, "/", lifetime, true,
+      Mountain::Cookies.secure_request?(@ctx), "Lax", "")
+    value
+  end
+
+  def index_set(name : Symbol, value : String) : String
+    set(name, value)
+  end
+
+  def delete(name : Symbol) : String
+    @ctx.set_cookie(name.to_s, "", "/", 0, true, Mountain::Cookies.secure_request?(@ctx), "Lax", "")
+    ""
+  end
+end
+
+# Rails-style cookie-backed session hash stored encrypted in one cookie.
+module Mountain::SessionStore
+  ctx : Mountain::Context
+  data : Int
+  name : String
+
+  def initialize(@ctx : Mountain::Context, @name : String = "_mountain_session")
+    @name = @name
+    @data = Std::Json.object_new
+    jar = Mountain::EncryptedCookies.new(@ctx, @ctx.secret_key_base, false)
+    raw = jar.get(@name)
+    if raw != ""
+      parsed = Std::Json.parse(raw)
+      if parsed.ok? && Std::Json.is_object(parsed.value)
+        @data = parsed.value
+      end
+    end
+  end
+
+  def get(key : Symbol) : String
+    k = key.to_s
+    return "" unless Std::Json.has(@data, k)
+
+    Std::Json.get_str(@data, k)
+  end
+
+  def index_get(key : Symbol) : String
+    get(key)
+  end
+
+  def flush
+    jar = Mountain::EncryptedCookies.new(@ctx, @ctx.secret_key_base, false)
+    jar.set_named(@name, Std::Json.stringify(@data))
+  end
+
+  def set(key : Symbol, value : String) : String
+    Std::Json.object_set(@data, key.to_s, Std::Json.from_string(value))
+    flush
+    value
+  end
+
+  def index_set(key : Symbol, value : String) : String
+    set(key, value)
+  end
+
+  def delete(key : Symbol) : String
+    old = get(key)
+    next_obj = Std::Json.object_new
+    i = 0
+    n = Std::Json.object_len(@data)
+    while i < n
+      k = Std::Json.object_key(@data, i)
+      if k != key.to_s
+        Std::Json.object_set(next_obj, k, Std::Json.object_value(@data, i))
+      end
+      i = i + 1
+    end
+    @data = next_obj
+    flush
+    old
+  end
+end

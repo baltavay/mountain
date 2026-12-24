@@ -15,6 +15,36 @@ module Mountain::HTML
     Std::Html.escape(s)
   end
 
+  # Returns true when `name` is a valid HTML attribute name.
+  def self.valid_attr_name(name : String) : Bool
+    return false if name.length == 0
+
+    i = 0
+    while i < name.length
+      c = name.byte_at(i)
+      ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 58 || c == 46 || c == 95
+      return false unless ok
+
+      i = i + 1
+    end
+    true
+  end
+
+  # Returns true when `name` is a valid HTML element name.
+  def self.valid_tag_name(name : String) : Bool
+    return false if name.length == 0
+
+    i = 0
+    while i < name.length
+      c = name.byte_at(i)
+      ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45
+      return false unless ok
+
+      i = i + 1
+    end
+    true
+  end
+
   # Appends raw HTML to a buffer handle.
   def self.raw(b : Int, s : String)
     Std::Buf.append(b, s)
@@ -27,30 +57,39 @@ module Mountain::HTML
 
   # Appends a buffer attribute (` name="value"`) to a buffer handle.
   def self.attr(b : Int, name : String, value : String)
+    return unless Mountain::HTML.valid_attr_name(name)
+
     Std::Buf.append_attr(b, name, value)
   end
 
-  # Formats an HTML attribute with an escaped value.
+  # Formats an HTML attribute with an escaped value. Invalid attribute names
+  # are rejected so untrusted names cannot break out of the tag.
   def self.tag_attr(name : String, value : String) : String
+    return "" unless Mountain::HTML.valid_attr_name(name)
+
     " " + name + "=\"" + Std::Html.escape(value) + "\""
   end
 
   # Formats a boolean HTML attribute (` name` when enabled).
   def self.bool_attr(name : String, enabled : Bool) : String
-    if enabled
+    if enabled && Mountain::HTML.valid_attr_name(name)
       " " + name
     else
       ""
     end
   end
 
-  # Wraps `content` in an element with preformatted attributes.
+  # Wraps escaped `content` in an element with preformatted attributes.
   def self.tag(name : String, attrs : String, content : String) : String
-    "<" + name + attrs + ">" + content + "</" + name + ">"
+    return Std::Html.escape(content) unless Mountain::HTML.valid_tag_name(name)
+
+    "<" + name + attrs + ">" + Std::Html.escape(content) + "</" + name + ">"
   end
 
   # Emits a void element with preformatted attributes.
   def self.void_tag(name : String, attrs : String) : String
+    return "" unless Mountain::HTML.valid_tag_name(name)
+
     "<" + name + attrs + ">"
   end
 

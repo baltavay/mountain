@@ -35,6 +35,9 @@ module Mountain::Current
   def self.capture_request(ctx : Mountain::Context)
     Std::Process.erase(Mountain::Current.key("user_id"))
     Std::Process.erase(Mountain::Current.key("user_email"))
+    Std::Process.erase(Mountain::Current.key("session_id"))
+    Std::Process.erase(Mountain::Current.key("request_id"))
+    Mountain::Current.put("request_id", ctx.request.header("x-request-id"))
     Mountain::Current.put("request_path", ctx.path)
     Mountain::Current.put("request_method", ctx.method)
     Mountain::Current.put("query", ctx.query)
@@ -48,6 +51,23 @@ module Mountain::Current
   def self.set_user(user_id : Int, email : String)
     Mountain::Current.put_int("user_id", user_id)
     Mountain::Current.put("user_email", email)
+  end
+
+  def self.clear_user
+    Std::Process.erase(Mountain::Current.key("user_id"))
+    Std::Process.erase(Mountain::Current.key("user_email"))
+  end
+
+  def self.set_session_id(id : Int)
+    Mountain::Current.put_int("session_id", id)
+  end
+
+  def self.session_id : Int
+    Mountain::Current.read_int("session_id")
+  end
+
+  def self.clear_session_id
+    Std::Process.erase(Mountain::Current.key("session_id"))
   end
 
   def self.request_path : String
@@ -90,9 +110,17 @@ module Mountain::Current
     Mountain::Current.user_id > 0
   end
 
+  def self.request_id : String
+    Mountain::Current.read("request_id")
+  end
+
+  def self.set_request_id(value : String)
+    Mountain::Current.put("request_id", value)
+  end
+
   # Clears known current-state keys from the process dictionary.
   def self.reset
-    names = ["request_path", "request_method", "query", "host", "locale", "user_agent", "remote_addr", "user_id", "user_email"]
+    names = ["request_path", "request_method", "query", "host", "locale", "user_agent", "remote_addr", "user_id", "user_email", "session_id", "request_id"]
     names.each do |name|
       Std::Process.erase(Mountain::Current.key(name))
     end

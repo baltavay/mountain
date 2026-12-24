@@ -1,0 +1,141 @@
+# Chainable ActiveRecord-style query relation.
+#
+# Model class methods (`where`, `all`, scopes, has_many associations) return
+# `Mountain::Relation(Model)`. Queries stay lazy until `to_a`, `first`, `last`,
+# `count`, etc. Chainable methods never mutate the receiver.
+module Mountain::Relation(T)
+  conditions : String = ""
+  order_sql : String = ""
+  limit_value : Int = 0
+  offset_value : Int = 0
+
+  def initialize(@conditions : String = "", @order_sql : String = "",
+    @limit_value : Int = 0, @offset_value : Int = 0)
+  end
+
+  def where(conditions : String = "", order : String = "", limit : Int = 0,
+    offset : Int = 0) : Mountain::Relation(T)
+    merged = @conditions
+    if conditions.strip != ""
+      merged = merged == "" ? conditions : "(" + merged + ") and (" + conditions + ")"
+    end
+    new_order = order != "" ? order : @order_sql
+    new_limit = limit > 0 ? limit : @limit_value
+    new_offset = offset > 0 ? offset : @offset_value
+    Mountain::Relation(T).new(merged, new_order, new_limit, new_offset)
+  end
+
+  def where_attributes(attrs : Hash(String, String), order : String = "",
+    limit : Int = 0, offset : Int = 0) : Mountain::Relation(T)
+    where(Mountain::ORM.conditions_sql(attrs), order, limit, offset)
+  end
+
+  def order(value : String) : Mountain::Relation(T)
+    where("", value, 0, 0)
+  end
+
+  def reorder(value : String) : Mountain::Relation(T)
+    Mountain::Relation(T).new(@conditions, value, @limit_value, @offset_value)
+  end
+
+  def limit(value : Int) : Mountain::Relation(T)
+    Mountain::Relation(T).new(@conditions, @order_sql, value, @offset_value)
+  end
+
+  def offset(value : Int) : Mountain::Relation(T)
+    Mountain::Relation(T).new(@conditions, @order_sql, @limit_value, value)
+  end
+
+  def to_a : Array(T)
+    order_by = @order_sql
+    order_by = T.primary_key() + " asc" if order_by == ""
+    r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
+      @conditions, order_by, @limit_value, @offset_value)
+    out : Array(T) = []
+    i = 0
+    n = Mountain::DB.rows(r)
+    while i < n
+      out.push(T.__orm_from_row(r, i))
+      i = i + 1
+    end
+    out
+  end
+
+  def all : Array(T)
+    Mountain::Relation(T).new(@conditions, @order_sql, 0, 0).to_a()
+  end
+
+  def first : T
+    order_by = @order_sql
+    order_by = T.primary_key() + " asc" if order_by == ""
+    r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
+      @conditions, order_by, 1, 0)
+    if Mountain::DB.rows(r) <= 0
+      return T.new()
+    end
+    T.__orm_from_row(r, 0)
+  end
+
+  def last : T
+    order_by = @order_sql
+    if order_by == ""
+      order_by = T.primary_key() + " desc"
+    else
+      order_by = Mountain::ORM.reverse_order(order_by)
+    end
+    r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
+      @conditions, order_by, 1, 0)
+    if Mountain::DB.rows(r) <= 0
+      return T.new()
+    end
+    T.__orm_from_row(r, 0)
+  end
+
+  def find(id : Int) : T
+    pk = T.primary_key()
+    cond = Mountain::ORM.quote_ident(pk) + " = " + Mountain::ORM.sql_int(id)
+    where(cond).first()
+  end
+
+  def find_by(attrs : Hash(String, String)) : T
+    where_attributes(attrs).first()
+  end
+
+  def count : Int
+    Mountain::ORM.count_records(T.table_name(), @conditions)
+  end
+
+  def exists? : Bool
+    count() > 0
+  end
+
+  def length : Int
+    to_a().length
+  end
+
+  def empty? : Bool
+    count() == 0
+  end
+
+  def delete_all : Bool
+    sql = "delete from " + Mountain::ORM.quote_ident(T.table_name())
+    if @conditions.strip != ""
+      sql = sql + " where " + @conditions
+    end
+    Mountain::ORM.exec(sql)
+  end
+
+  def update_all(attrs : Hash(String, String)) : Bool
+    sets = ""
+    attrs.each do |column, value|
+      sets = sets + ", " if sets != ""
+      sets = sets + Mountain::ORM.quote_ident(column) + " = " + Mountain::ORM.sql_value(value)
+    end
+    return false if sets == ""
+    sql = "update " + Mountain::ORM.quote_ident(T.table_name()) + " set " + sets
+    if @conditions.strip != ""
+      sql = sql + " where " + @conditions
+    end
+    Mountain::ORM.exec(sql)
+  end
+end

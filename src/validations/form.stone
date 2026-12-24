@@ -1,0 +1,41 @@
+# Rails-style form object base with attributes and validations.
+# Place application forms in `src/forms` beside `src/controllers`.
+module Mountain::Form
+  include Mountain::Validations
+
+  attributes : Hash(String, String) = {}
+
+  def initialize(attrs : Hash(String, String) = {})
+    @attributes = attrs
+  end
+
+  def get(name : String) : String
+    return @attributes[name] if @attributes.has?(name)
+
+    ""
+  end
+
+  def set(name : String, value : String)
+    @attributes[name] = value
+  end
+
+  def has?(name : String) : Bool
+    @attributes.has?(name)
+  end
+
+  def attribute_names : Array(String)
+    out : Array(String) = []
+    @attributes.each do |key, value|
+      out.push(key)
+    end
+    out
+  end
+
+  def read_validation_attribute(name : String) : String
+    get(name)
+  end
+
+  def to_h : Hash(String, String)
+    @attributes
+  end
+end

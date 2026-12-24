@@ -1,6 +1,7 @@
 # Rails-style controller action callbacks: before_action, around_action,
 # after_action, conditions, prepend/append, and skip_* helpers.
 module Mountain::ActionCallbacks
+  include Mountain::ModuleDSL
   before_callbacks : Array(Mountain::ActionCallback) = []
   after_callbacks : Array(Mountain::ActionCallback) = []
   around_callbacks : Array(Mountain::AroundActionCallback) = []
@@ -22,11 +23,12 @@ module Mountain::ActionCallbacks
     return if @callbacks_configured
 
     @callbacks_configured = true
+    ensure_module_dsl
     configure_callbacks
     configure_controller_callbacks
   end
 
-  def before_action(only : String = "", except : String = "", name : String = "",
+  def before_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     prepend : Bool = false,
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
@@ -50,7 +52,7 @@ module Mountain::ActionCallbacks
     end
   end
 
-  def prepend_before_action(only : String = "", except : String = "", name : String = "",
+  def prepend_before_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
     end,
@@ -62,7 +64,7 @@ module Mountain::ActionCallbacks
     before_action(only, except, name, true, if_condition, unless_condition, handler)
   end
 
-  def append_before_action(only : String = "", except : String = "", name : String = "",
+  def append_before_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
     end,
@@ -74,7 +76,7 @@ module Mountain::ActionCallbacks
     before_action(only, except, name, false, if_condition, unless_condition, handler)
   end
 
-  def before_filter(only : String = "", except : String = "", name : String = "",
+  def before_filter(only : Array(String) = [], except : Array(String) = [], name : String = "",
     prepend : Bool = false,
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
@@ -87,7 +89,7 @@ module Mountain::ActionCallbacks
     before_action(only, except, name, prepend, if_condition, unless_condition, handler)
   end
 
-  def after_action(only : String = "", except : String = "", name : String = "",
+  def after_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     prepend : Bool = false,
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
@@ -111,7 +113,7 @@ module Mountain::ActionCallbacks
     end
   end
 
-  def prepend_after_action(only : String = "", except : String = "", name : String = "",
+  def prepend_after_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
     end,
@@ -123,7 +125,7 @@ module Mountain::ActionCallbacks
     after_action(only, except, name, true, if_condition, unless_condition, handler)
   end
 
-  def append_after_action(only : String = "", except : String = "", name : String = "",
+  def append_after_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
     end,
@@ -135,7 +137,7 @@ module Mountain::ActionCallbacks
     after_action(only, except, name, false, if_condition, unless_condition, handler)
   end
 
-  def after_filter(only : String = "", except : String = "", name : String = "",
+  def after_filter(only : Array(String) = [], except : Array(String) = [], name : String = "",
     prepend : Bool = false,
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
@@ -148,7 +150,7 @@ module Mountain::ActionCallbacks
     after_action(only, except, name, prepend, if_condition, unless_condition, handler)
   end
 
-  def around_action(only : String = "", except : String = "", name : String = "",
+  def around_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     prepend : Bool = false,
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
@@ -173,7 +175,7 @@ module Mountain::ActionCallbacks
     end
   end
 
-  def prepend_around_action(only : String = "", except : String = "", name : String = "",
+  def prepend_around_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
     end,
@@ -186,7 +188,7 @@ module Mountain::ActionCallbacks
     around_action(only, except, name, true, if_condition, unless_condition, handler)
   end
 
-  def append_around_action(only : String = "", except : String = "", name : String = "",
+  def append_around_action(only : Array(String) = [], except : Array(String) = [], name : String = "",
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
     end,
@@ -199,7 +201,7 @@ module Mountain::ActionCallbacks
     around_action(only, except, name, false, if_condition, unless_condition, handler)
   end
 
-  def around_filter(only : String = "", except : String = "", name : String = "",
+  def around_filter(only : Array(String) = [], except : Array(String) = [], name : String = "",
     prepend : Bool = false,
     if_condition : Proc(Mountain::Context, Bool) = proc do |ctx|
       true
@@ -213,27 +215,27 @@ module Mountain::ActionCallbacks
     around_action(only, except, name, prepend, if_condition, unless_condition, handler)
   end
 
-  def skip_before_action(name : String, only : String = "", except : String = "")
+  def skip_before_action(name : String, only : Array(String) = [], except : Array(String) = [])
     ensure_callbacks
     @callback_skips.push(Mountain::ActionCallbackSkip.new("before", name, only, except))
   end
 
-  def skip_after_action(name : String, only : String = "", except : String = "")
+  def skip_after_action(name : String, only : Array(String) = [], except : Array(String) = [])
     ensure_callbacks
     @callback_skips.push(Mountain::ActionCallbackSkip.new("after", name, only, except))
   end
 
-  def skip_around_action(name : String, only : String = "", except : String = "")
+  def skip_around_action(name : String, only : Array(String) = [], except : Array(String) = [])
     ensure_callbacks
     @callback_skips.push(Mountain::ActionCallbackSkip.new("around", name, only, except))
   end
 
-  def skip_action_callback(name : String, only : String = "", except : String = "")
+  def skip_action_callback(name : String, only : Array(String) = [], except : Array(String) = [])
     ensure_callbacks
     @callback_skips.push(Mountain::ActionCallbackSkip.new("all", name, only, except))
   end
 
-  def skip_filter(name : String, only : String = "", except : String = "")
+  def skip_filter(name : String, only : Array(String) = [], except : Array(String) = [])
     skip_action_callback(name, only, except)
   end
 
@@ -296,5 +298,16 @@ module Mountain::ActionCallbacks
     run_action_around_callbacks(ctx, action, action_body)
     run_action_after_callbacks(ctx, action) if !ctx.halted
     @callback_action_result
+  end
+
+  # Runs callbacks around a Void MVC controller action (auto-rendered views).
+  def run_view_action_callbacks(ctx : Mountain::Context, action : String, body : Proc(Void))
+    ensure_callbacks
+    if !run_action_before_callbacks(ctx, action)
+      return
+    end
+
+    run_action_around_callbacks(ctx, action, body)
+    run_action_after_callbacks(ctx, action) if !ctx.halted
   end
 end

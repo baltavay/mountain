@@ -1,11 +1,17 @@
 # stonefmt: disable Style/OneModulePerFile
 require "../../src/mountain"
+require "./views"
+require "./db/migrate"
 root = Std::Env.get("MOUNTAIN_SPEC_TMP")
 
 module AddHeader
   include Mountain::Middleware
 
   def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if ctx.path == "/fast-cache-probe"
+      nxt.call
+      return
+    end
     ctx.header("X-MW", "outer")
     nxt.call
     ctx.header("X-After", "done")
@@ -32,8 +38,26 @@ module StackOrderMiddleware
   end
 
   def call(ctx : Mountain::Context, nxt : Proc(Void))
-    ctx.set_header("X-Stack", ctx.get_header("X-Stack") + @label)
+    if ctx.path == "/stack"
+      ctx.set_header("X-Stack", ctx.get_header("X-Stack") + @label)
+    end
     nxt.call
+  end
+end
+
+module SelectiveCSP
+  include Mountain::Middleware
+  inner : Mountain::CSPMiddleware
+
+  def initialize(@inner : Mountain::CSPMiddleware)
+  end
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    if ctx.path == "/fast-cache-probe"
+      nxt.call
+    else
+      @inner.call(ctx, nxt)
+    end
   end
 end
 
@@ -67,6 +91,76 @@ module ProbeController
   end
 end
 
+module RoutePagesController
+  include Mountain::Controller
+
+  def home
+  end
+
+  def about
+  end
+end
+
+module RoutePagesHomeView
+  include Mountain::RequestView
+
+  def render : String
+    html do |h|
+      h.h1 "Route home"
+    end
+  end
+end
+
+module RoutePagesAboutView
+  include Mountain::RequestView
+
+  def render : String
+    html do |h|
+      h.p "Route about"
+    end
+  end
+end
+
+module RouteArticlesController
+  include Mountain::ResourceController
+end
+
+module RouteArticlesIndexView
+  include Mountain::RequestView
+
+  def render : String
+    html do |h|
+      h.p "Route articles"
+    end
+  end
+end
+
+module RouteArticlesShowView
+  include Mountain::RequestView
+
+  def render : String
+    html do |h|
+      h.p "Route article " + params.get("id")
+    end
+  end
+end
+
+module RouteAdmin
+  module ArticlesController
+    include Mountain::ResourceController
+  end
+
+  module ArticlesIndexView
+    include Mountain::RequestView
+
+    def render : String
+      html do |h|
+        h.p "Route admin articles"
+      end
+    end
+  end
+end
+
 module ProbeModel
   include Mountain::Model
   db : Int
@@ -77,64 +171,233 @@ module ProbeModel
   end
 end
 
+module OrmUser
+  include Mountain::Record
+  table "orm_users"
+  validates :email, presence: true, email: true
+  before_validation :normalize_email
+  has_many :posts, class_name: "OrmPost", foreign_key: "author_id"
+  has_many :coded_posts, class_name: "OrmPost", primary_key: "code", foreign_key: "author_code"
+  has_many :comments, class_name: "OrmComment", through: :posts, source: :comments
+  scope :active do
+    where("active = 1")
+  end
+  scope :named, "name != ''"
+
+  id : Int = 0
+  email : String = ""
+  name : String = ""
+  nick : String = ""
+  alias_attribute :nick, :nickname
+  scratch : String = ""
+  virtual :scratch
+  active : Bool = false
+  score : Float = 0.0
+  code : String = ""
+  posts_count : Int = 0
+  created_at : String = ""
+  updated_at : String = ""
+
+  def normalize_email
+    @email = @email.strip.downcase
+  end
+end
+
+module OrmPost
+  include Mountain::Record
+  table "orm_posts"
+  belongs_to :author, class_name: "OrmUser", foreign_key: "author_id", counter_cache: "posts_count", touch: true
+  belongs_to :author_by_code, class_name: "OrmUser", foreign_key: "author_code", primary_key: "code"
+  has_many :comments, class_name: "OrmComment", foreign_key: "post_id", dependent: :destroy
+  has_one :first_comment, class_name: "OrmComment", foreign_key: "post_id", scope: "body != ''"
+  has_many :taggings, class_name: "OrmTagging", as: :taggable, dependent: :nullify
+  scope :titled do
+    where("title != ''")
+  end
+  scope :by_title, order: "title asc"
+  scope :published, where: "author_id > 0", limit: 10
+
+  id : Int = 0
+  author_id : Int = 0
+  author_code : String = ""
+  title : String = ""
+  created_at : String = ""
+  updated_at : String = ""
+end
+
+module OrmComment
+  include Mountain::Record
+  table "orm_comments"
+  belongs_to :post, class_name: "OrmPost", foreign_key: "post_id"
+
+  id : Int = 0
+  post_id : Int = 0
+  body : String = ""
+end
+
+module OrmTagging
+  include Mountain::Record
+  table "orm_taggings"
+  belongs_to :taggable, polymorphic: true
+
+  id : Int = 0
+  taggable_type : String = ""
+  taggable_id : Int = 0
+  label : String = ""
+  created_at : String = ""
+  updated_at : String = ""
+end
+
+module OrmAccount
+  include Mountain::Record
+  table "orm_accounts"
+  has_secure_password
+
+  id : Int = 0
+  email_address : String = ""
+  password_digest : String = ""
+  created_at : String = ""
+  updated_at : String = ""
+end
+
+module SchemaWidget
+  include Mountain::Record
+
+  id : Int = 0
+  name : String = ""
+  active : Bool = false
+  price : Float = 0.0
+  created_at : String = ""
+  updated_at : String = ""
+end
+
+module CreateSchemaWidgets
+  include Mountain::Migration
+
+  def change
+    create_table "schema_widgets" do |t|
+      t.string "name", null: false
+      t.boolean "active", default: true
+      t.float "price", default: 0.0
+      t.timestamps
+    end
+    add_index "schema_widgets", "name"
+  end
+
+  def down
+    drop_table "schema_widgets"
+  end
+end
+
+module AddSchemaWidgetsCode
+  include Mountain::Migration
+
+  def up
+    add_column "schema_widgets", "code", "varchar"
+  end
+
+  def down
+    remove_column "schema_widgets", "code"
+  end
+end
+
+module CreateMigrationDemo
+  include Mountain::Migration
+  version "20261223000099"
+
+  def change
+    create_table "migration_demos" do |t|
+      t.string "name", null: false
+    end
+  end
+
+  def down
+    drop_table "migration_demos"
+  end
+end
+
+module Seeds
+  def self.run
+    Mountain::ORM.exec("insert into migration_demos (name) select 'seeded' where not exists (select 1 from migration_demos where name = 'seeded')")
+  end
+end
+
+module Schema
+  def self.load : Bool
+    Mountain::Schema.define(version: "20261223000100") do |s|
+      s.create_table "schema_loaded_items" do |t|
+        t.string "name", null: false
+      end
+    end
+  end
+end
+
+module OrmThingDefault
+  include Mountain::Record
+
+  id : Int = 0
+  title : String = ""
+end
+
 module CallbackProbeController
   include Mountain::Controller
 
+  before_action(name: "b1", handler: proc do |ctx|
+    append("b1")
+  end)
+  before_action(only: %i[act], name: "b_only", handler: proc do |ctx|
+    append("b_only")
+  end)
+  before_action(except: %i[act], name: "b_except", handler: proc do |ctx|
+    append("b_except")
+  end)
+  before_action(only: %i[act other], name: "b_multi", handler: proc do |ctx|
+    append("b_multi")
+  end)
+  prepend_before_action(name: "b_pre", handler: proc do |ctx|
+    append("b_pre")
+  end)
+  before_action(if_condition: proc do |ctx|
+    ctx.query_param("flag") == "1"
+  end, name : "b_if", handler : proc do |ctx|
+    append("b_if")
+  end)
+  before_action(unless_condition: proc do |ctx|
+    ctx.query_param("no") == "1"
+  end, name : "b_unless", handler : proc do |ctx|
+    append("b_unless")
+  end)
+  before_action(name: "b_skip", handler: proc do |ctx|
+    append("b_skip")
+  end)
+  skip_before_action("b_skip")
+  around_action(name: "a1", handler: proc do |ctx, nxt|
+    append("a1_before")
+    nxt.call
+    append("a1_after")
+  end)
+  around_action(name: "a2", handler: proc do |ctx, nxt|
+    append("a2_before")
+    nxt.call
+    append("a2_after")
+  end)
+  after_action(name: "af1", handler: proc do |ctx|
+    append("af1")
+  end)
+  after_action(name: "af2", handler: proc do |ctx|
+    append("af2")
+  end)
+  after_action(name: "af_skip", handler: proc do |ctx|
+    append("af_skip")
+  end)
+  skip_after_action("af_skip")
+  before_action(name: "b_preskip", handler: proc do |ctx|
+    append("b_preskip")
+  end)
+  skip_before_action("b_preskip", only: %i[other])
+
   def append(token : String)
     @ctx.set_attr("events", @ctx.attr("events") + token + ",")
-  end
-
-  def configure_callbacks
-    before_action(name: "b1", handler: proc do |ctx|
-      append("b1")
-    end)
-    before_action(only: "act", name: "b_only", handler: proc do |ctx|
-      append("b_only")
-    end)
-    before_action(except: "act", name: "b_except", handler: proc do |ctx|
-      append("b_except")
-    end)
-    prepend_before_action(name: "b_pre", handler: proc do |ctx|
-      append("b_pre")
-    end)
-    before_action(if_condition: proc do |ctx|
-      ctx.query_param("flag") == "1"
-    end, name : "b_if", handler : proc do |ctx|
-      append("b_if")
-    end)
-    before_action(unless_condition: proc do |ctx|
-      ctx.query_param("no") == "1"
-    end, name : "b_unless", handler : proc do |ctx|
-      append("b_unless")
-    end)
-    before_action(name: "b_skip", handler: proc do |ctx|
-      append("b_skip")
-    end)
-    skip_before_action("b_skip")
-    around_action(name: "a1", handler: proc do |ctx, nxt|
-      append("a1_before")
-      nxt.call
-      append("a1_after")
-    end)
-    around_action(name: "a2", handler: proc do |ctx, nxt|
-      append("a2_before")
-      nxt.call
-      append("a2_after")
-    end)
-    after_action(name: "af1", handler: proc do |ctx|
-      append("af1")
-    end)
-    after_action(name: "af2", handler: proc do |ctx|
-      append("af2")
-    end)
-    after_action(name: "af_skip", handler: proc do |ctx|
-      append("af_skip")
-    end)
-    skip_after_action("af_skip")
-    before_action(name: "b_preskip", handler: proc do |ctx|
-      append("b_preskip")
-    end)
-    skip_before_action("b_preskip", only: "other")
   end
 
   def act : String
@@ -151,14 +414,12 @@ end
 module HaltCallbackController
   include Mountain::Controller
 
-  def configure_callbacks
-    before_action(handler: proc do |ctx|
-      ctx.halt(403, "stopped-by-callback")
-    end)
-    after_action(handler: proc do |ctx|
-      ctx.set_attr("after", "yes")
-    end)
-  end
+  before_action(handler: proc do |ctx|
+    ctx.halt(403, "stopped-by-callback")
+  end)
+  after_action(handler: proc do |ctx|
+    ctx.set_attr("after", "yes")
+  end)
 
   def act : String
     "action"
@@ -167,6 +428,77 @@ end
 
 module CallbackProbeModel
   include Mountain::Model
+
+  before_validation(name: "bv", handler: proc do
+    append("before_validation")
+  end)
+  after_validation(name: "av", handler: proc do
+    append("after_validation")
+  end)
+  before_save(name: "bs", handler: proc do
+    append("before_save")
+  end)
+  after_save(name: "as", handler: proc do
+    append("after_save")
+  end)
+  around_save(name: "ars", handler: proc do |nxt|
+    append("around_save_before")
+    nxt.call
+    append("around_save_after")
+  end)
+  before_create(name: "bc", handler: proc do
+    append("before_create")
+  end)
+  after_create(name: "ac", handler: proc do
+    append("after_create")
+  end)
+  around_create(name: "arc", handler: proc do |nxt|
+    append("around_create_before")
+    nxt.call
+    append("around_create_after")
+  end)
+  before_update(name: "bu", handler: proc do
+    append("before_update")
+  end)
+  after_update(name: "au", handler: proc do
+    append("after_update")
+  end)
+  around_update(name: "aru", handler: proc do |nxt|
+    append("around_update_before")
+    nxt.call
+    append("around_update_after")
+  end)
+  before_destroy(name: "bd", handler: proc do
+    append("before_destroy")
+  end)
+  after_destroy(name: "ad", handler: proc do
+    append("after_destroy")
+  end)
+  around_destroy(name: "ard", handler: proc do |nxt|
+    append("around_destroy_before")
+    nxt.call
+    append("around_destroy_after")
+  end)
+  after_commit(name: "commit_save", on: "create,update", handler: proc do
+    append("after_commit")
+  end)
+  after_commit(name: "commit_destroy", on: "destroy", handler: proc do
+    append("after_commit_destroy")
+  end)
+  after_save(if_condition: proc do
+    @events.contains("before_save")
+  end, name : "cond", handler : proc do
+    append("cond_save")
+  end)
+  before_save(name: "skipped", handler: proc do
+    append("skipped")
+  end)
+  skip_before_save("skipped")
+  before_create(if_condition: proc do
+    @halt
+  end, name : "halt", handler : proc do
+    halt_callbacks
+  end)
 
   events : String = ""
   halt : Bool = false
@@ -183,78 +515,6 @@ module CallbackProbeModel
     @events = ""
   end
 
-  def configure_model_callbacks
-    before_validation(name: "bv", handler: proc do
-      append("before_validation")
-    end)
-    after_validation(name: "av", handler: proc do
-      append("after_validation")
-    end)
-    before_save(name: "bs", handler: proc do
-      append("before_save")
-    end)
-    after_save(name: "as", handler: proc do
-      append("after_save")
-    end)
-    around_save(name: "ars", handler: proc do |nxt|
-      append("around_save_before")
-      nxt.call
-      append("around_save_after")
-    end)
-    before_create(name: "bc", handler: proc do
-      append("before_create")
-    end)
-    after_create(name: "ac", handler: proc do
-      append("after_create")
-    end)
-    around_create(name: "arc", handler: proc do |nxt|
-      append("around_create_before")
-      nxt.call
-      append("around_create_after")
-    end)
-    before_update(name: "bu", handler: proc do
-      append("before_update")
-    end)
-    after_update(name: "au", handler: proc do
-      append("after_update")
-    end)
-    around_update(name: "aru", handler: proc do |nxt|
-      append("around_update_before")
-      nxt.call
-      append("around_update_after")
-    end)
-    before_destroy(name: "bd", handler: proc do
-      append("before_destroy")
-    end)
-    after_destroy(name: "ad", handler: proc do
-      append("after_destroy")
-    end)
-    around_destroy(name: "ard", handler: proc do |nxt|
-      append("around_destroy_before")
-      nxt.call
-      append("around_destroy_after")
-    end)
-    after_commit(name: "commit_save", on: "create,update", handler: proc do
-      append("after_commit")
-    end)
-    after_commit(name: "commit_destroy", on: "destroy", handler: proc do
-      append("after_commit_destroy")
-    end)
-    after_save(if_condition: proc do
-      @events.contains("before_save")
-    end, name : "cond", handler : proc do
-      append("cond_save")
-    end)
-    before_save(name: "skipped", handler: proc do
-      append("skipped")
-    end)
-    skip_before_save("skipped")
-    before_create(if_condition: proc do
-      @halt
-    end, name : "halt", handler : proc do
-      halt_callbacks
-    end)
-  end
 end
 
 module ResourceView
@@ -266,55 +526,45 @@ module ResourceView
 end
 
 module WidgetsResourceController
-  include Mountain::Controller
-  include Mountain::ResourceActions
-  ctx : Mountain::Context
+  include Mountain::ResourceController
 
-  def initialize(@ctx : Mountain::Context)
-  end
-
-  def index : String
+  def index
     render_text("items")
   end
 
-  def show : String
+  def show
     render_text("item " + Mountain::Strings.int_to_str(id))
   end
 
-  def new : String
+  def new
     render_text("new")
   end
 
-  def create : String
+  def create
     redirect_to("/items", notice: "created")
   end
 
-  def edit : String
+  def edit
     head(204)
   end
 
-  def update : String
+  def update
     render_text("updated " + Mountain::Strings.int_to_str(id))
   end
 
-  def destroy : String
+  def destroy
     head(204)
   end
 end
 
 module AccountController
-  include Mountain::Controller
-  include Mountain::ResourceActions
-  ctx : Mountain::Context
+  include Mountain::ResourceController
 
-  def initialize(@ctx : Mountain::Context)
-  end
-
-  def show : String
+  def show
     render_text("account")
   end
 
-  def update : String
+  def update
     render_text("account-updated")
   end
 end
@@ -333,12 +583,53 @@ module StrongParamsController
   end
 end
 
-module TokenItemsController
+module ParamsEchoController
   include Mountain::Controller
-  include Mountain::ResourceActions
 
   def show : String
-    render_text("token " + path_param("token"))
+    user = params.require("user")
+    tags = params.all("tags")
+    tag_out = ""
+    tags.each do |tag|
+      tag_out = tag if tag_out == ""
+      tag_out = tag_out + "," + tag if tag_out != tag && !tag_out.ends_with("," + tag)
+    end
+    out = "id=" + params.get("id") + "|q=" + params.get("q") + "|name=" + params.get("name")
+    out = out + "|user=" + user.get("name") + "/" + Mountain::Strings.int_to_str(user.int("age", -1))
+    out = out + "|nested=" + params.get("user[name]") + "/" + params.get("user[age]")
+    out = out + "|tags=" + tag_out if tag_out != ""
+    render_text(out)
+  end
+end
+
+module RequestEchoController
+  include Mountain::Controller
+
+  def show : String
+    out = "method=" + request.method
+    out = out + "|path=" + request.path
+    out = out + "|fullpath=" + request.fullpath
+    out = out + "|query=" + request.query_string
+    out = out + "|media=" + request.media_type
+    out = out + "|host=" + request.host
+    out = out + "|scheme=" + request.scheme
+    out = out + "|ssl=" + (request.ssl? ? "1" : "0")
+    out = out + "|get=" + (request.get? ? "1" : "0")
+    out = out + "|id=" + params.get("id")
+    out = out + "|q=" + request.query_parameters["q"]
+    out = out + "|x=" + request.header("x-test")
+    out = out + "|cookie=" + request.cookies["a"]
+    out = out + "|user=" + request.params.require("user").get("name")
+    out = out + "|body_name=" + request.request_parameters.get("name")
+    render_text(out)
+  end
+end
+
+module TokenItemsController
+  include Mountain::ResourceController
+
+  def show
+    render_text("token " + params.get("token"))
   end
 end
 
@@ -425,6 +716,71 @@ end
 module DslProfileController
   include Mountain::Controller
   include DslProfileView
+end
+
+module InlineProfileController
+  include Mountain::Controller
+
+  def show : String
+    html do |h|
+      h.p "inline " + query_param("name")
+    end
+  end
+end
+
+module AutoProfilesController
+  include Mountain::ResourceController
+
+  auto_name : String = ""
+  item_id : String = ""
+
+  def index
+    @auto_name = params.get("name")
+  end
+
+  def new
+    render status: :unprocessable_entity, notice: "Check form", alert: "Bad input"
+  end
+
+  def show
+    @item_id = Mountain::Strings.int_to_str(id)
+  end
+
+  def create
+    redirect_to "/auto-profiles", notice: "Created"
+  end
+end
+
+module Admin::ArticlesController
+  include Mountain::ResourceController
+
+  section : String = ""
+
+  def index
+    @section = "articles"
+  end
+end
+
+module CommentsController
+  include Mountain::ResourceController
+
+  post_id : String = ""
+
+  def index
+    @post_id = params.get("post_id")
+  end
+end
+
+module Clients
+  module MembershipsController
+  include Mountain::ResourceController
+
+  client_id : String = ""
+
+  def index
+    @client_id = params.get("client_id")
+  end
+  end
 end
 
 module BadgePartial
@@ -578,7 +934,7 @@ csp_policy.default_src("'self'")
 csp_policy.script_src("'self'")
 csp_policy.style_src("'self' 'unsafe-inline'")
 csp_policy.with_nonce("script-src")
-app.csp(csp_policy)
+app.use_named(SelectiveCSP.new(Mountain::CSPMiddleware.new(csp_policy)), "csp")
 app.enable_http2(true)
 
 app.get("/") do |ctx|
@@ -593,18 +949,69 @@ app.get("/view") do |ctx|
   ctx.html(ResourceView.new.render)
 end
 
-items_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+items_factory : Proc(Mountain::Context, Mountain::ViewResourceActions) = proc do |ctx|
   WidgetsResourceController.new(ctx)
 end
 app.resources("/items", items_factory)
-account_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+auto_profiles_factory : Proc(Mountain::Context, Mountain::ViewResourceActions) = proc do |ctx|
+  AutoProfilesController.new(ctx)
+end
+app.resources("/auto-profiles", auto_profiles_factory)
+admin_articles_factory : Proc(Mountain::Context, Mountain::ViewResourceActions) = proc do |ctx|
+  Admin::ArticlesController.new(ctx)
+end
+admin_scope = app.scope("/admin")
+admin_scope.resources("/articles", admin_articles_factory)
+comments_factory : Proc(Mountain::Context, Mountain::ViewResourceActions) = proc do |ctx|
+  CommentsController.new(ctx)
+end
+post_scope = app.scope("/posts/:post_id")
+post_scope.resources("/comments", comments_factory)
+memberships_factory : Proc(Mountain::Context, Mountain::ViewResourceActions) = proc do |ctx|
+  Clients::MembershipsController.new(ctx)
+end
+client_scope = app.scope("/clients/:client_id")
+client_scope.resources("/memberships", memberships_factory)
+account_factory : Proc(Mountain::Context, Mountain::ViewResourceActions) = proc do |ctx|
   AccountController.new(ctx)
 end
 app.resource("/account", account_factory, "show,update")
-token_factory : Proc(Mountain::Context, Mountain::ResourceActions) = proc do |ctx|
+token_factory : Proc(Mountain::Context, Mountain::ViewResourceActions) = proc do |ctx|
   TokenItemsController.new(ctx)
 end
 app.resources("/tokens", token_factory, "show", "", "token")
+
+app.routes.draw do
+  scope "/route-pages" do
+    get :home, to: "route_pages#home"
+    get :about, to: "route_pages#about"
+  end
+  resources "/route-articles", only: [:index, :show]
+  resources "/route-parents", only: :new do
+    get :child, to: "route_pages#about"
+  end
+  namespace :route_admin do
+    resources :articles, only: :index
+  end
+  resources :route_members, only: :show, controller: "route_pages" do
+    collection do
+      get :home
+    end
+    member do
+      get :about
+    end
+  end
+  resources :route_multi_a, :route_multi_b, only: :index, controller: "route_articles"
+  resources :route_except, except: [:new, :edit, :create, :update, :destroy], controller: "route_articles"
+  resources :route_on_members, only: :show, controller: "route_pages" do
+    get :home, on: :collection
+    get :about, on: :member
+  end
+  namespace :route_admin, path: "route-secret" do
+    resources :articles, only: :index
+  end
+  match "/route-match", to: "route_pages#about", via: [:get, :post]
+end
 
 filtered = app.scope("/filtered")
 filtered.before_action do |ctx|
@@ -616,6 +1023,17 @@ end
 
 app.post("/strong-params") do |ctx|
   StrongParamsController.new(ctx).show
+end
+app.get("/params/:id") do |ctx|
+  ParamsEchoController.new(ctx).show
+end
+
+app.post("/params/:id") do |ctx|
+  ParamsEchoController.new(ctx).show
+end
+
+app.post("/request-echo/:id") do |ctx|
+  RequestEchoController.new(ctx).show
 end
 
 app.get("/model") do |ctx|
@@ -763,6 +1181,10 @@ app.get("/dsl/profile") do |ctx|
   DslProfileController.new(ctx).show
 end
 
+app.get_html_with_layout("/view/inline", Mountain::Layouts::None.new) do |ctx|
+  InlineProfileController.new(ctx).show
+end
+
 app.get("/layout/profile") do |ctx|
   LayoutProfileController.new(ctx).show
 end
@@ -889,4 +1311,199 @@ app.websocket("/ws") do |ws|
   ws.close(1000, "bye")
 end
 
-app.run(18_045)
+app.get("/migrations") do |ctx|
+  path = root + "/migration_spec.db"
+  Std::Fs.run("rm -f " + path)
+  handle = Std::Sqlite.open(path)
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    registered = Mountain::Migrator.registered_versions()
+    mig1 = Mountain::Migrator.migrate()
+    mig2 = Mountain::Migrator.migrate()
+    status1 = Mountain::Migrator.status()
+    pending_after = Mountain::Migrator.pending().length
+    seed1 = Mountain::Seeds.run()
+    seed2 = Mountain::Seeds.run()
+    seeded = Mountain::ORM.scalar_int("select count(*) from migration_demos where name = 'seeded'")
+    setup_ok = Mountain::DatabaseTasks.setup()
+    rb = Mountain::Migrator.rollback_steps(1)
+    gone = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'migration_demos'") == 0
+    ctx.text("registered=#{registered.length}/#{registered[0]}|migrate=#{mig1}/#{mig2}|status=#{status1[0]}|pending=#{pending_after}|seed=#{seed1}/#{seed2}/#{seeded}|setup=#{setup_ok}|rollback=#{rb}/#{gone}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/schema-dump") do |ctx|
+  path = root + "/schema_dump.db"
+  Std::Fs.run("rm -f " + path)
+  handle = Std::Sqlite.open(path)
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    migrated = Mountain::Migrator.migrate()
+    schema_path = root + "/dumped_schema.stone"
+    dumped = Mountain::SchemaDumper.dump(schema_path)
+    content = Std::Fs.read(schema_path)
+    dump_ok = migrated && dumped && content.contains("Mountain::Schema.define") && content.contains("migration_demos") && content.contains("version: \"20261223000099\"")
+    load_ok = Mountain::SchemaDumper.load()
+    loaded = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'schema_loaded_items'") == 1
+    ctx.text("dump=#{dump_ok}|load=#{load_ok}/#{loaded}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/migration-file-syntax") do |ctx|
+  path = root + "/migration_file_syntax.db"
+  Std::Fs.run("rm -f " + path)
+  handle = Std::Sqlite.open(path)
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    versions = Mountain::Migrator.registered_versions()
+    migrated = Mountain::Migrator.migrate()
+    table_count = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'inferred_things'")
+    index_count = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'index' and name = 'index_inferred_things_on_name'")
+    schema_path = Mountain::SchemaDumper.schema_path()
+    schema_text = Std::Fs.read(schema_path)
+    schema_has_table = schema_text.contains("inferred_things")
+    rolled = Mountain::Migrator.rollback_steps(2)
+    inferred_gone = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'inferred_things'") == 0
+    schema_after = Std::Fs.read(schema_path)
+    schema_gone = !schema_after.contains("inferred_things")
+    ctx.text("versions=#{versions.length}/#{versions[0]}/#{versions[1]}|migrated=#{migrated}|table=#{table_count}|index=#{index_count}|schema=#{schema_has_table}|rolled=#{rolled}|gone=#{inferred_gone}|schema_gone=#{schema_gone}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/schema") do |ctx|
+  path = root + "/schema_spec.db"
+  Std::Fs.run("rm -f " + path)
+  handle = Std::Sqlite.open(path)
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    up1 = Mountain::Migrator.up("20261223000001", CreateSchemaWidgets.new)
+    up1_again = Mountain::Migrator.up("20261223000001", CreateSchemaWidgets.new)
+    up2 = Mountain::Migrator.up("20261223000002", AddSchemaWidgetsCode.new)
+    rollback2 = Mountain::Migrator.down("20261223000002", AddSchemaWidgetsCode.new)
+    schema_ok = Mountain::Schema.define(version: "20261223000003") do |s|
+      s.create_table "schema_notes" do |t|
+        t.string "body", null: false
+        t.references "schema_widget", index: true
+        t.timestamps
+      end
+    end
+    w = SchemaWidget.create({"name" => "one", "active" => "true", "price" => "2.5"})
+    loaded = SchemaWidget.find(w.id)
+    notes = Mountain::ORM.scalar_int("select count(*) from schema_notes")
+    index_count = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'index' and name = 'index_schema_widgets_on_name'")
+    version = Mountain::Migrator.current_version()
+    down1 = Mountain::Migrator.down("20261223000001", CreateSchemaWidgets.new)
+    table_gone = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'schema_widgets'") == 0
+    ctx.text("up1=#{up1}|up1_again=#{up1_again}|up2=#{up2}|rb2=#{rollback2}|define=#{schema_ok}|id=#{loaded.id > 0}|active=#{loaded.active}|price=#{loaded.price}|ts=#{loaded.created_at != ""}|notes=#{notes}|idx=#{index_count}|version=#{version}|down1=#{down1}|gone=#{table_gone}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/orm-rel") do |ctx|
+  handle = Std::Sqlite.open(root + "/mvc.db")
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    Mountain::ORM.exec("delete from orm_taggings")
+    Mountain::ORM.exec("delete from orm_comments")
+    Mountain::ORM.exec("delete from orm_posts")
+    Mountain::ORM.exec("delete from orm_users")
+    u = OrmUser.build({"email" => "rel@example.com", "name" => "Rel", "active" => "true", "code" => "C1"})
+    u_saved = u.save()
+    p1 = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(u.id), "author_code" => "C1", "title" => "Alpha"})
+    p2 = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(u.id), "author_code" => "C1", "title" => "Beta"})
+    p3 = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(u.id), "author_code" => "C1", "title" => ""})
+    c1 = OrmComment.create({"post_id" => Mountain::ORM.int_to_str(p1.id), "body" => "one"})
+    c2 = OrmComment.create({"post_id" => Mountain::ORM.int_to_str(p1.id), "body" => "two"})
+    tg = OrmTagging.create({"taggable_type" => "OrmPost", "taggable_id" => Mountain::ORM.int_to_str(p1.id), "label" => "tag"})
+    scope_count = OrmUser.active.where("name = 'Rel'").count()
+    scope_chain = OrmPost.titled.by_title.limit(2).to_a().length
+    scope_order = OrmPost.titled.by_title.limit(1).first().title
+    published_count = OrmPost.published.where("title != ''").to_a().length
+    assoc_chain = p1.comments.where("body != 'x'").order("id desc").to_a().length
+    has_one_ok = p1.first_comment.body == "one"
+    counter_ok = OrmUser.find(u.id).posts_count == 3
+    primary_key_ok = OrmUser.find(u.id).coded_posts.to_a().length == 3 && p1.author_by_code.id == u.id
+    through_ok = OrmUser.find(u.id).comments.to_a().length == 2
+    polymorphic = tg.taggable
+    polymorphic_ok = polymorphic.type_name == "OrmPost" && polymorphic.get("title") == "Alpha" && polymorphic.attributes.has?("title")
+    tag_as_ok = p1.taggings.to_a().length == 1
+    p1_id = p1.id
+    p1_destroy = p1.destroy()
+    cascade_ok = p1_destroy && OrmComment.where("post_id = " + Mountain::ORM.sql_int(p1_id), "", 0, 0).to_a().length == 0
+    nullify_ok = OrmTagging.find(tg.id).taggable_id == 0
+    usage_limit_ok = OrmPost.where("id > 0").limit(2).offset(1).order("id asc").to_a().length == 1
+    ctx.text("scope=#{scope_count}/#{scope_chain}/#{scope_order}/#{published_count}|assoc=#{assoc_chain}/#{has_one_ok}/#{counter_ok}/#{primary_key_ok}/#{through_ok}/#{polymorphic_ok}/#{tag_as_ok}|hooks=#{cascade_ok}/#{nullify_ok}|usage=#{usage_limit_ok}/#{u_saved}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/orm") do |ctx|
+  handle = Std::Sqlite.open(root + "/mvc.db")
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    Mountain::ORM.exec("delete from orm_comments")
+    Mountain::ORM.exec("delete from orm_posts")
+    Mountain::ORM.exec("delete from orm_users")
+    Mountain::ORM.exec("delete from orm_accounts")
+
+    u = OrmUser.build({"email" => " A@B.COM ", "name" => "Ann", "nick" => "N", "active" => "true", "score" => "4.5"})
+    saved = u.save()
+    uid = u.id
+    ts = u.created_at != "" && u.updated_at != ""
+    found = OrmUser.find(uid)
+    normalized = found.email
+    updated = OrmUser.update(uid, {"name" => "Anna"})
+    after_update = OrmUser.find(uid)
+    invalid = OrmUser.build({"email" => ""})
+    invalid_ok = invalid.valid?()
+    error_count = invalid.errors.count()
+    p = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(uid), "title" => "Hello"})
+    c = OrmComment.create({"post_id" => Mountain::ORM.int_to_str(p.id), "body" => "Hi"})
+    assoc_ok = c.post.title == "Hello" && p.author.name == "Anna" && p.comments.length == 1 && p.first_comment.body == "Hi" && OrmUser.find(uid).posts.length == 1
+    acc = OrmAccount.build({"email_address" => "x@example.com", "password" => "secret", "password_confirmation" => "secret"})
+    acc_ok = acc.save() && acc.authenticate("secret") && !acc.authenticate("nope")
+    default_table = OrmThingDefault.table_name()
+    count = OrmUser.count()
+    exists_before = OrmUser.exists?(uid)
+    destroyed = found.destroy()
+    exists_after = OrmUser.exists?(uid)
+    alias_ok = after_update.nick == "N" && after_update.attributes.has?("nickname")
+    virtual_ok = !after_update.attributes.has?("scratch")
+    ctx.text("saved=#{saved}|id=#{uid > 0}|ts=#{ts}|email=#{normalized}|updated=#{updated}|name=#{after_update.name}|invalid=#{!invalid_ok}|errors=#{error_count}|assoc=#{assoc_ok}|account=#{acc_ok}|table=#{default_table}|count=#{count}|exists=#{exists_before}|destroyed=#{destroyed}|gone=#{!exists_after}|alias=#{alias_ok}|virtual=#{virtual_ok}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+module Tasks::Demo
+  task "demo:hello", "Say hello from a task" do
+    puts "hello from task"
+  end
+
+  task "demo:args", "Print task arguments" do
+    args = Mountain::Rake.arguments()
+    out = ""
+    i = 0
+    while i < args.length
+      out = out + "|" if i > 0
+      out = out + args[i]
+      i = i + 1
+    end
+    puts "args=" + out
+  end
+end
+
+if Mountain::Rake.command?(Std::Env.args)
+  Mountain::Rake.run_argv(Std::Env.args)
+  Std::Process.exit_current("normal")
+else
+  app.run(18_045)
+end

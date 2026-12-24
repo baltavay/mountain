@@ -1,0 +1,84 @@
+# Rake-like task runner backed by compiler-generated task declarations.
+# Declare tasks in modules:
+#   module Tasks::Db
+#     task "db:migrate", "Run pending migrations" do
+#       Mountain::DatabaseTasks.migrate
+#     end
+#   end
+# Run from an application entry point:
+#   if Mountain::Rake.command?(Std::Env.args)
+#     Mountain::Rake.run_argv(Std::Env.args)
+#   end
+module Mountain::Rake
+
+  def self.run(name : String) : Bool
+    MountainTaskRunner.run(name)
+  end
+
+  def self.names : Array(String)
+    MountainTaskRunner.names
+  end
+
+  def self.descriptions : Array(String)
+    MountainTaskRunner.descriptions
+  end
+
+  def self.list : String
+    ns = Mountain::Rake.names
+    ds = Mountain::Rake.descriptions
+    out = "Tasks:\n"
+    i = 0
+    while i < ns.length
+      out = out + "  " + ns[i]
+      out = out + "  # " + ds[i] if i < ds.length && ds[i] != ""
+      out = out + "\n"
+      i = i + 1
+    end
+    out
+  end
+
+  def self.has_task?(name : String) : Bool
+    ns = Mountain::Rake.names
+    i = 0
+    while i < ns.length
+      return true if ns[i] == name
+
+      i = i + 1
+    end
+    false
+  end
+
+  # Arguments passed after the task name, e.g. app rake db:import path.
+  def self.arguments(argv : Array(String) = Std::Env.args) : Array(String)
+    out : Array(String) = []
+    i = 3
+    while i < argv.length
+      out.push(argv[i])
+      i = i + 1
+    end
+    out
+  end
+
+  def self.command?(argv : Array(String)) : Bool
+    return false if argv.length < 2
+
+    command = argv[1]
+    command == "rake" || command == "task" || command == "tasks"
+  end
+
+  # Runs `app rake <task> ...` or `app task <task> ...`.
+  def self.run_argv(argv : Array(String)) : Bool
+    return false unless Mountain::Rake.command?(argv)
+
+    panic("Usage: app rake <task> [args]\n" + Mountain::Rake.list) if argv.length < 3
+
+    task_name = argv[2]
+    if task_name == "list" || task_name == "-T" || task_name == "--tasks"
+      puts Mountain::Rake.list
+      return true
+    end
+    panic("Unknown task '" + task_name + "'\n" + Mountain::Rake.list) unless Mountain::Rake.has_task?(task_name)
+
+    Mountain::Rake.run(task_name)
+  end
+end

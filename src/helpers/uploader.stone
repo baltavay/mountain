@@ -41,21 +41,66 @@ module Mountain::Uploader
     out
   end
 
+  # Normalizes an extension: trims whitespace and dots, lowercases, and rejects
+  # anything outside ASCII letters/digits.
+  def self.normalize_ext(s : String) : String
+    t = s.strip.downcase
+    while t.starts_with(".")
+      t = t.substring(1, t.length - 1)
+    end
+    return "" if t == ""
+
+    out = ""
+    i = 0
+    while i < t.length
+      c = t.byte_at(i)
+      ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+      return "" unless ok
+
+      out = out + t.substring(i, 1)
+      i = i + 1
+    end
+    out
+  end
+
   def trim_slashes(s : String) : String
     Mountain::Uploader.trim_slashes(s)
   end
 
   # Sets the default store directory prefix used by store_upload/store_image.
   def mount(name : String)
-    @mount_name = trim_slashes(name)
+    @mount_name = clean_key(name)
   end
 
   def allow_extensions(csv : String)
-    @allowed_extensions = "," + csv.downcase + ","
+    out = ""
+    rest = csv
+    guard = 0
+    limit = csv.length + 1
+    while rest != "" && guard < limit
+      comma = rest.index_of(",")
+      part = rest
+      part = rest.substring(0, comma) if comma >= 0
+      ext = Mountain::Uploader.normalize_ext(part)
+      if ext != ""
+        out = out + "," unless out == ""
+        out = out + ext
+      end
+      break if comma < 0
+
+      rest = rest.substring(comma + 1, rest.length - comma - 1)
+      guard = guard + 1
+    end
+    @allowed_extensions = if out == ""
+      ",,"
+    else
+      "," + out + ","
+    end
   end
 
   def max_size(bytes : Int)
-    @max_size_bytes = bytes
+    @max_size_bytes = 0 if bytes < 0
+    @max_size_bytes = bytes if bytes >= 0
   end
 
   def validate_magic(enabled : Bool)
@@ -107,18 +152,29 @@ module Mountain::Uploader
   end
 
   def allowed?(ext : String) : Bool
-    return false if ext == ""
+    norm = Mountain::Uploader.normalize_ext(ext)
+    return false if norm == ""
 
-    @allowed_extensions.contains("," + ext + ",")
+    return true if @allowed_extensions.contains("," + norm + ",")
+    return true if norm == "jpg" && @allowed_extensions.contains(",jpeg,")
+    return true if norm == "jpeg" && @allowed_extensions.contains(",jpg,")
+    false
+  end
+
+  def image_ext?(ext : String) : Bool
+    norm = Mountain::Uploader.normalize_ext(ext)
+    norm == "jpg" || norm == "jpeg" || norm == "png" || norm == "gif" || norm == "webp"
   end
 
   def new_key(prefix : String, ext : String) : String
     base = prefix
     base = @mount_name if base == ""
-    base = trim_slashes(base)
+    base = clean_key(base)
+    e = Mountain::Uploader.normalize_ext(ext)
+    e = "bin" if e == ""
     token = Std::Crypto.random_hex(16)
     token = "upload" if token == ""
-    filename = token + "." + ext
+    filename = token + "." + e
     if base == ""
       filename
     else
@@ -168,6 +224,9 @@ module Mountain::Uploader
   # Stores an existing file by copying it into uploader storage.
   def store_file(src_path : String, prefix : String = "", original_name : String = "") : String
     return "" unless Std::Fs.exists(src_path)
+
+    file_size = Std::Fs.size(src_path)
+    return "" if file_size <= 0 || file_size > @max_size_bytes
 
     source_data = Std::Fs.read(src_path)
     return "" if source_data.length == 0 || source_data.length > @max_size_bytes
@@ -222,21 +281,28 @@ module Mountain::Uploader
   # options_json accepts: resize {width,height,mode,allow_upscale}, crop
   # {x,y,width,height} (normalized), quality (1-100), format, strip, auto_orient.
   def process_key(src_key : String, variant_name : String, options_json : String) : String
-    src = path_for(src_key)
+    clean_src = clean_key(src_key)
+    src = storage_root + "/" + clean_src
     return image_error("Исходный файл не найден") unless Std::Fs.exists(src)
 
-    fmt = "webp"
+    raw_fmt = ""
     parsed = Std::Json.parse(options_json)
     if parsed.ok? && Std::Json.is_object(parsed.value)
-      f = Std::Json.get_str(parsed.value, "format")
-      fmt = f.downcase if f != ""
+      f = Std::Json.get_str(parsed.value, "format").strip
+      raw_fmt = f if f != ""
     else
-      ext = ext_of(src_key)
-      fmt = ext if ext != ""
+      ext = ext_of(clean_src)
+      raw_fmt = ext if ext != ""
     end
+    fmt = "webp"
+    if raw_fmt != ""
+      fmt = Mountain::Uploader.normalize_ext(raw_fmt)
+    end
+    return image_error("Недопустимый формат изображения") if fmt == ""
     fmt = "jpg" if fmt == "jpeg"
-    fmt = "webp" if fmt == ""
-    base = strip_ext(src_key)
+    return image_error("Недопустимый формат изображения") unless image_ext?(fmt) && allowed?(fmt)
+
+    base = strip_ext(clean_src)
     vname = safe_segment(variant_name)
     vname = "variant" if vname == ""
     key = base + "-" + vname + "." + fmt
@@ -292,6 +358,9 @@ module Mountain::Uploader
   # "quality":80,"format":"webp"}}}
   # Returns a JSON descriptor with key,url,filename,content_type,size,variants.
   def store_image(part : Std::Http::Upload, prefix : String, options_json : String) : String
+    upload_ext = ext_of(part.filename)
+    return image_error("Недопустимый файл изображения") unless image_ext?(upload_ext)
+
     key = store_upload(part, prefix)
     return image_error("Недопустимый файл изображения") if key == ""
 

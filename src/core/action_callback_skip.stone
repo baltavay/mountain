@@ -2,11 +2,11 @@
 module Mountain::ActionCallbackSkip
   kind : String
   name : String
-  only : String
-  except : String
+  only : Array(String) = []
+  except : Array(String) = []
 
-  def initialize(@kind : String = "all", @name : String = "", @only : String = "",
-    @except : String = "")
+  def initialize(@kind : String = "all", @name : String = "", @only : Array(String) = [],
+    @except : Array(String) = [])
   end
 
   def matches?(callback_kind : String, callback_name : String,
@@ -15,7 +15,7 @@ module Mountain::ActionCallbackSkip
 
     return false unless @name == callback_name
 
-    return false unless Mountain::Router.action_enabled(action, @only, @except)
+    return false unless Mountain::Router.action_enabled_list(action, @only, @except)
 
     true
   end

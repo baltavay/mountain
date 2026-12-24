@@ -1,13 +1,13 @@
 # An around callback registered on a Mountain controller.
 module Mountain::AroundActionCallback
   name : String
-  only : String
-  except : String
+  only : Array(String)
+  except : Array(String)
   handler : Proc(Mountain::Context, Proc(Void), Void)
   if_condition : Proc(Mountain::Context, Bool)
   unless_condition : Proc(Mountain::Context, Bool)
 
-  def initialize(@name : String = "", @only : String = "", @except : String = "",
+  def initialize(@name : String = "", @only : Array(String) = [], @except : Array(String) = [],
     @handler : Proc(Mountain::Context, Proc(Void), Void) = proc do |ctx, nxt|
       nxt.call
     end,
@@ -20,7 +20,7 @@ module Mountain::AroundActionCallback
   end
 
   def enabled?(ctx : Mountain::Context, action : String) : Bool
-    return false unless Mountain::Router.action_enabled(action, @only, @except)
+    return false unless Mountain::Router.action_enabled_list(action, @only, @except)
 
     @if_condition.call(ctx) && !@unless_condition.call(ctx)
   end

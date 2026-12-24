@@ -1,0 +1,305 @@
+# Rails-style request object exposed as `request` in controllers and views.
+# Wraps the raw `Std::Http::Request` and the per-request `Mountain::Context`,
+# giving access to params, path/query/body sources, headers, cookies, method
+# helpers, host/protocol information, and negotiated format.
+module Mountain::Request
+  # Request context this object belongs to.
+  ctx : Mountain::Context
+
+  # Underlying raw HTTP request.
+  http : Std::Http::Request
+
+  def initialize(@ctx : Mountain::Context)
+    @http = @ctx.raw_request
+  end
+
+  # Returns the raw `Std::Http::Request`.
+  def raw : Std::Http::Request
+    @http
+  end
+
+  # HTTP method in uppercase (`GET`, `POST`, ...).
+  def method : String
+    @http.method
+  end
+
+  # Rails alias for the HTTP method.
+  def request_method : String
+    @http.method
+  end
+
+  # Short alias for the HTTP method.
+  def verb : String
+    @http.method
+  end
+
+  def get? : Bool
+    @http.method == "GET"
+  end
+
+  def post? : Bool
+    @http.method == "POST"
+  end
+
+  def put? : Bool
+    @http.method == "PUT"
+  end
+
+  def patch? : Bool
+    @http.method == "PATCH"
+  end
+
+  def delete? : Bool
+    @http.method == "DELETE"
+  end
+
+  def head? : Bool
+    @http.method == "HEAD"
+  end
+
+  def options? : Bool
+    @http.method == "OPTIONS"
+  end
+
+  # Decoded request path (without query string).
+  def path : String
+    @ctx.path
+  end
+
+  # Original path as received by the HTTP server.
+  def raw_path : String
+    @http.path
+  end
+
+  # Path plus raw query string.
+  def fullpath : String
+    return @ctx.path if @ctx.query == ""
+    @ctx.path + "?" + @ctx.query
+  end
+
+  # Raw query string without the leading `?`.
+  def query_string : String
+    @ctx.query
+  end
+
+  # Alias for `query_string`.
+  def query : String
+    @ctx.query
+  end
+
+  # Raw request body.
+  def body : String
+    @ctx.body
+  end
+
+  # Rails alias for the raw request body.
+  def raw_post : String
+    @ctx.body
+  end
+
+  # Request `Content-Type` header.
+  def content_type : String
+    @ctx.content_type
+  end
+
+  # Content type without parameters, lowercased (for example `application/json`).
+  def media_type : String
+    ct = @ctx.content_type
+    semi = ct.index_of(";")
+    ct = ct.substring(0, semi) if semi >= 0
+    ct.strip.downcase
+  end
+
+  # Resolved locale.
+  def locale : String
+    @ctx.locale
+  end
+
+  def user_agent : String
+    @ctx.user_agent
+  end
+
+  def referer : String
+    @ctx.referer
+  end
+
+  def referrer : String
+    @ctx.referer
+  end
+
+  def remote_addr : String
+    @ctx.remote_addr
+  end
+
+  # Best-effort client IP, preferring the first `X-Forwarded-For` address.
+  def remote_ip : String
+    xff = header("x-forwarded-for")
+    if xff != ""
+      comma = xff.index_of(",")
+      return xff.substring(0, comma).strip if comma >= 0
+      return xff.strip
+    end
+    @ctx.remote_addr
+  end
+
+  def ip : String
+    remote_ip
+  end
+
+  # Parsed request headers (case-insensitive).
+  def headers : Std::Http::Headers
+    @http.headers
+  end
+
+  def header(name : String) : String
+    @http.header(name)
+  end
+
+  def has_header?(name : String) : Bool
+    @http.has_header?(name)
+  end
+
+  def header_values(name : String) : Array(String)
+    @http.header_values(name)
+  end
+
+  # Merged path, query, and body parameters (JSON/form/multipart included).
+  def params : Mountain::ActionParams
+    Mountain::ActionParams.new(@ctx)
+  end
+
+  # Route/path parameters only.
+  def path_parameters : Hash(String, String)
+    @ctx.path_params
+  end
+
+  def path_params : Hash(String, String)
+    @ctx.path_params
+  end
+
+  # Query-string parameters only.
+  def query_parameters : Hash(String, String)
+    @ctx.query_params
+  end
+
+  def query_params : Hash(String, String)
+    @ctx.query_params
+  end
+
+  # Body parameters only (form, multipart, or JSON).
+  def request_parameters : Mountain::ActionParams
+    Mountain::ActionParams.new(@ctx, Mountain::Params.build_body_root(@ctx))
+  end
+
+  def body_params : Mountain::ActionParams
+    request_parameters
+  end
+
+  # Parsed request cookies.
+  def cookies : Hash(String, String)
+    @ctx.cookies
+  end
+
+  def raw_cookies : String
+    @http.cookies
+  end
+
+  def cookie(name : String) : String
+    @ctx.cookie(name)
+  end
+
+  def cookie_jar : Std::Http::CookieJar
+    @ctx.cookie_jar
+  end
+
+  # Host without port.
+  def host : String
+    raw = header("host").strip
+    return "" if raw == ""
+    if raw.starts_with("[")
+      close = raw.index_of("]")
+      return raw.substring(0, close + 1) if close >= 0
+      return raw
+    end
+    colon = raw.index_of(":")
+    return raw.substring(0, colon) if colon >= 0
+    raw
+  end
+
+  # Host header including port when supplied.
+  def host_with_port : String
+    header("host").strip
+  end
+
+  # Request scheme (`http` or `https`), honoring `X-Forwarded-Proto`.
+  def scheme : String
+    proto = header("x-forwarded-proto").downcase.strip
+    comma = proto.index_of(",")
+    proto = proto.substring(0, comma).strip if comma >= 0
+    return proto if proto == "http" || proto == "https"
+    "http"
+  end
+
+  def protocol : String
+    scheme + "://"
+  end
+
+  def ssl? : Bool
+    scheme == "https"
+  end
+
+  def https? : Bool
+    scheme == "https"
+  end
+
+  def port : Int
+    raw = header("host").strip
+    if raw.starts_with("[")
+      close = raw.index_of("]")
+      if close >= 0 && close + 1 < raw.length
+        rest = raw.substring(close + 1, raw.length - close - 1)
+        return rest.substring(1, rest.length - 1).to_i if rest.starts_with(":")
+      end
+    else
+      colon = raw.index_of(":")
+      return raw.substring(colon + 1, raw.length - colon - 1).to_i if colon >= 0
+    end
+    return 443 if ssl?
+    80
+  end
+
+  def base_url : String
+    scheme + "://" + host_with_port
+  end
+
+  def original_url : String
+    base_url + fullpath
+  end
+
+  def url : String
+    original_url
+  end
+
+  # Negotiated request format.
+  def format : Mountain::Format
+    @ctx.format
+  end
+
+  def format_symbol : Symbol
+    @ctx.format.symbol
+  end
+
+  # True for XMLHttpRequest-style requests.
+  def xhr? : Bool
+    header("x-requested-with").downcase == "xmlhttprequest"
+  end
+
+  def xml_http_request? : Bool
+    xhr?
+  end
+
+  # Raw Accept header.
+  def accept : String
+    header("accept")
+  end
+end

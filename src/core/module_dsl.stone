@@ -1,0 +1,24 @@
+# Module-level DSL support.
+# The Stone compiler turns executable statements in a module body into an
+# instance method named `__mountain_module_body`. Framework mixins call
+# `ensure_module_dsl` once before configuring validations/callbacks, so
+# declarations can be written at module level like Ruby:
+#
+#   module Article
+#     include Mountain::Model
+#     validates :title, presence: true
+#     before_save :normalize_title
+#   end
+module Mountain::ModuleDSL
+  mountain_module_dsl_ran : Bool = false
+
+  def __mountain_module_body
+  end
+
+  def ensure_module_dsl
+    return if @mountain_module_dsl_ran
+
+    @mountain_module_dsl_ran = true
+    __mountain_module_body
+  end
+end

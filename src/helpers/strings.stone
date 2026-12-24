@@ -19,8 +19,9 @@ module Mountain::Strings
     out = ""
     rest = s
     guard = 0
+    limit = s.length + 1
     idx = rest.index_of(old)
-    while idx >= 0 && guard < 1000
+    while idx >= 0 && guard < limit
       out = out + rest.substring(0, idx) + repl
       rest = rest.substring(idx + old.length, rest.length - idx - old.length)
       idx = rest.index_of(old)
@@ -43,8 +44,9 @@ module Mountain::Strings
     arr = Std::Json.array_new
     rest = s
     guard = 0
+    limit = s.length + 1
     idx = rest.index_of("\n")
-    while idx >= 0 && guard < 1000
+    while idx >= 0 && guard < limit
       Std::Json.array_push(arr, Std::Json.from_string(rest.substring(0, idx)))
       rest = rest.substring(idx + 1, rest.length - idx - 1)
       idx = rest.index_of("\n")
@@ -60,11 +62,24 @@ module Mountain::Strings
   end
 
   # Returns `value` when it is a safe href, otherwise `fallback`.
+  # Rejects protocol-relative URLs (`//host`, `/\host`) and control characters.
   def self.safe_href(value : String, fallback : String) : String
     v = value.strip
     return fallback if v == ""
 
-    if v.starts_with("/") || v.starts_with("http://") || v.starts_with("https://") || v.starts_with("tel:") || v.starts_with("mailto:") || v.starts_with("#")
+    i = 0
+    while i < v.length
+      c = v.byte_at(i)
+      return fallback if c < 32 || c == 127
+
+      i = i + 1
+    end
+    if v.starts_with("/")
+      return fallback if v.starts_with("//") || v.starts_with("/\\")
+      return v
+    end
+    low = v.downcase
+    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("tel:") || low.starts_with("mailto:") || v.starts_with("#")
       return v
     end
     fallback

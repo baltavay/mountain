@@ -16,13 +16,20 @@ describe "mountain" do
     MountainSpecHelper.write(tmp + "/config/locales/en.json", "{\"greeting\":\"Hello\",\"welcome\":\"Hi %{name}\"}")
     MountainSpecHelper.write(tmp + "/config/locales/ru.json", "{\"greeting\":\"Привет\"}")
     MountainSpecHelper.write(tmp + "/config/master.key", "spec-master-key")
-    rdb = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(tmp + "/mvc.db") + " \"create table widgets (id integer primary key, name text); insert into widgets (name) values ('a'), ('b');\"")
+    sql = "create table widgets (id integer primary key, name text); insert into widgets (name) values ('a'), ('b');"
+    sql = sql + "create table orm_users (id integer primary key, email text, name text, nickname text, active integer, score real, code text, posts_count integer, created_at text, updated_at text);"
+    sql = sql + "create table orm_posts (id integer primary key, author_id integer, author_code text, title text, created_at text, updated_at text);"
+    sql = sql + "create table orm_comments (id integer primary key, post_id integer, body text, created_at text, updated_at text);"
+    sql = sql + "create table orm_taggings (id integer primary key, taggable_type text, taggable_id integer, label text, created_at text, updated_at text);"
+    sql = sql + "create table orm_accounts (id integer primary key, email_address text, password_digest text, created_at text, updated_at text);"
+    sql = sql + "create table orm_thing_defaults (id integer primary key, title text);"
+    rdb = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(tmp + "/mvc.db") + " \"" + sql + "\"")
     MountainSpecHelper.fail_with("db setup", rdb.output) unless rdb.ok?
     bin = tmp + "/app"
     src = MountainSpecHelper.root + "/spec/fixtures/app.stone"
     c = MountainSpecHelper.run(MountainSpecHelper.quote(MountainSpecHelper.stonec) + " --release " + MountainSpecHelper.quote(src) + " -o " + MountainSpecHelper.quote(bin))
     MountainSpecHelper.fail_with("compile app", c.output) unless c.ok?
-    inner = "echo $$ > " + MountainSpecHelper.quote(tmp + "/server.pid") + "; exec env MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(tmp) + " MOUNTAIN_APP_NAME=EnvMountain STONE_HTTP_WORKERS=1 " + MountainSpecHelper.quote(bin) + " > " + MountainSpecHelper.quote(tmp + "/server.log") + " 2>&1 < /dev/null"
+    inner = "echo $$ > " + MountainSpecHelper.quote(tmp + "/server.pid") + "; exec env MOUNTAIN_SPEC_TMP=" + MountainSpecHelper.quote(tmp) + " MOUNTAIN_SCHEMA_PATH=" + MountainSpecHelper.quote(tmp + "/db/schema.stone") + " MOUNTAIN_APP_NAME=EnvMountain STONE_HTTP_WORKERS=1 " + MountainSpecHelper.quote(bin) + " > " + MountainSpecHelper.quote(tmp + "/server.log") + " 2>&1 < /dev/null"
     start = "setsid -f sh -c " + MountainSpecHelper.quote(inner)
     s = MountainSpecHelper.run(start)
     MountainSpecHelper.fail_with("start server", s.output) unless s.ok?
@@ -76,6 +83,30 @@ describe "mountain" do
   it "renders resource views" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/view"))
     expect(r.output).to eq("resource-view")
+  end
+
+  it "creates and renders the conventional view automatically" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/auto-profiles?name=Ann"))
+    expect(r.output).to eq("<h1>Auto Ann</h1>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 -w ' %{http_code}' " + MountainSpecHelper.quote(state.base + "/auto-profiles/new"))
+    expect(r.output).to contain("<p>Check form</p>")
+    expect(r.output).to contain("<p>Bad input</p>")
+    expect(r.output).to end_with(" 422")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/auto-profiles/7"))
+    expect(r.output).to eq("<p>Item 7</p>")
+    hdr = state.tmp + "/auto_profiles_create.hdr"
+    r = MountainSpecHelper.run("curl -s --max-time 3 -o /dev/null -D " + MountainSpecHelper.quote(hdr) + " -w '%{http_code}' -X POST " + MountainSpecHelper.quote(state.base + "/auto-profiles"))
+    expect(r.output).to eq("303")
+    expect(MountainSpecHelper.read(hdr).downcase).to contain("location: /auto-profiles?msg=created")
+  end
+
+  it "infers namespaced and nested resource views" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/admin/articles"))
+    expect(r.output).to eq("<h1>Admin articles</h1>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/posts/42/comments"))
+    expect(r.output).to eq("<p>Post 42</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/clients/9/memberships"))
+    expect(r.output).to eq("<p>Client 9</p>")
   end
 
   it "handles resource index" do
@@ -135,6 +166,21 @@ describe "mountain" do
     expect(r.output).to eq("Ann|42|admin")
   end
 
+  it "merges path, query, form, multipart and JSON params" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -H 'Content-Type: application/json' --data '{\"name\":\"Body\",\"user\":{\"name\":\"Bob\",\"age\":42},\"tags\":[\"a\",\"b\"]}' " + MountainSpecHelper.quote(state.base + "/params/7?q=query&name=Query"))
+    expect(r.output).to eq("id=7|q=query|name=Body|user=Bob/42|nested=Bob/42|tags=a,b")
+    r2 = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'user[name]=Form&user[age]=9&tags[]=x&tags[]=y' " + MountainSpecHelper.quote(state.base + "/params/8"))
+    expect(r2.output).to eq("id=8|q=|name=|user=Form/9|nested=Form/9|tags=x,y")
+    r3 = MountainSpecHelper.run("curl -s --max-time 3 -X POST -F 'user[name]=Multi' -F 'user[age]=11' " + MountainSpecHelper.quote(state.base + "/params/9"))
+    expect(r3.output).to eq("id=9|q=|name=|user=Multi/11|nested=Multi/11")
+  end
+
+  it "exposes a Rails-style request object" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -H 'Cookie: a=hello' -H 'X-Test: yes' -H 'Content-Type: application/json' --data '{\"name\":\"Body\",\"user\":{\"name\":\"Ann\"}}' " + MountainSpecHelper.quote(state.base + "/request-echo/9?q=hello"))
+    expected = "method=POST|path=/request-echo/9|fullpath=/request-echo/9?q=hello|query=q=hello|media=application/json|host=127.0.0.1|scheme=http|ssl=0|get=0|id=9|q=hello|x=yes|cookie=hello|user=Ann|body_name=Body"
+    expect(r.output).to eq(expected)
+  end
+
   it "supports custom resource param names and scoped before_action filters" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/tokens/abc"))
     expect(r.output).to eq("token abc")
@@ -149,11 +195,11 @@ describe "mountain" do
 
   it "runs controller callbacks with filters, around, skip and conditions" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/callbacks/act"))
-    expect(r.output).to eq("b_pre,b1,b_only,b_unless,b_preskip,a1_before,a2_before,action,a2_after,a1_after,af2,af1,")
+    expect(r.output).to eq("b_pre,b1,b_only,b_multi,b_unless,b_preskip,a1_before,a2_before,action,a2_after,a1_after,af2,af1,")
     r2 = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/callbacks/act?flag=1&no=1"))
-    expect(r2.output).to eq("b_pre,b1,b_only,b_if,b_preskip,a1_before,a2_before,action,a2_after,a1_after,af2,af1,")
+    expect(r2.output).to eq("b_pre,b1,b_only,b_multi,b_if,b_preskip,a1_before,a2_before,action,a2_after,a1_after,af2,af1,")
     r3 = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/callbacks/other"))
-    expect(r3.output).to eq("b_pre,b1,b_except,b_unless,a1_before,a2_before,other,a2_after,a1_after,af2,af1,")
+    expect(r3.output).to eq("b_pre,b1,b_except,b_multi,b_unless,a1_before,a2_before,other,a2_after,a1_after,af2,af1,")
   end
 
   it "skips action and after callbacks when a before callback halts" do
@@ -234,6 +280,11 @@ describe "mountain" do
   it "renders view-returning controller actions automatically" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/dsl/view?name=Ann"))
     expect(r.output).to eq("<p>Ann</p>")
+  end
+
+  it "renders inline controller view DSL without a separate view object" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/view/inline?name=Ann"))
+    expect(r.output).to eq("<p>inline Ann</p>")
   end
 
   it "inherits ctx and initialize from Mountain::Controller and included views" do
@@ -424,6 +475,88 @@ describe "mountain" do
     expect(MountainSpecHelper.exists?(marker)).to be_false
   end
 
+  it "draws Rails-style routes to controllers" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-pages/home"))
+    expect(r.output).to eq("<h1>Route home</h1>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-pages/about"))
+    expect(r.output).to eq("<p>Route about</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-articles"))
+    expect(r.output).to eq("<p>Route articles</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-articles/7"))
+    expect(r.output).to eq("<p>Route article 7</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_admin/articles"))
+    expect(r.output).to eq("<p>Route admin articles</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-parents/5/child"))
+    expect(r.output).to eq("<p>Route about</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_members/home"))
+    expect(r.output).to eq("<h1>Route home</h1>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_members/9/about"))
+    expect(r.output).to eq("<p>Route about</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_multi_a"))
+    expect(r.output).to eq("<p>Route articles</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_multi_b"))
+    expect(r.output).to eq("<p>Route articles</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_except"))
+    expect(r.output).to eq("<p>Route articles</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_except/8"))
+    expect(r.output).to eq("<p>Route article 8</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_on_members/home"))
+    expect(r.output).to eq("<h1>Route home</h1>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route_on_members/7/about"))
+    expect(r.output).to eq("<p>Route about</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-secret/articles"))
+    expect(r.output).to eq("<p>Route admin articles</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-match"))
+    expect(r.output).to eq("<p>Route about</p>")
+  end
+
+  it "runs registered migrations and seeds" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/migrations"))
+    expect(r.output).to eq("registered=2/20261223000050|migrate=true/true|status=20261223000050|up|pending=0|seed=true/true/1|setup=true|rollback=true/true")
+  end
+
+  it "dumps and loads Rails-like schema files" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/schema-dump"))
+    expect(r.output).to eq("dump=true|load=true/true")
+  end
+
+  it "runs rake-like tasks" do
+    bin = state.tmp + "/app"
+    list = MountainSpecHelper.run(MountainSpecHelper.quote(bin) + " rake list")
+    expect(list.status).to eq(0)
+    expect(list.output).to contain("demo:hello")
+    expect(list.output).to contain("Say hello from a task")
+    hello = MountainSpecHelper.run(MountainSpecHelper.quote(bin) + " rake demo:hello")
+    expect(hello.status).to eq(0)
+    expect(hello.output).to contain("hello from task")
+    args = MountainSpecHelper.run(MountainSpecHelper.quote(bin) + " rake demo:args one two")
+    expect(args.status).to eq(0)
+    expect(args.output).to contain("args=one|two")
+    unknown = MountainSpecHelper.run(MountainSpecHelper.quote(bin) + " rake missing:task")
+    expect(unknown.status).not_to eq(0)
+    expect(unknown.output).to contain("Unknown task")
+  end
+
+  it "loads Rails-like migration files and syncs schema on rollback" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/migration-file-syntax"))
+    expect(r.output).to eq("versions=2/20261223000050/20261223000099|migrated=true|table=1|index=1|schema=true|rolled=true|gone=true|schema_gone=true")
+  end
+
+  it "provides Rails-like schema and migration DSL" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/schema"))
+    expect(r.output).to eq("up1=true|up1_again=false|up2=true|rb2=true|define=true|id=true|active=true|price=2.5|ts=true|notes=0|idx=1|version=20261223000003|down1=true|gone=true")
+  end
+
+  it "provides Active Record style ORM models" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/orm"))
+    expect(r.output).to eq("saved=true|id=true|ts=true|email=a@b.com|updated=true|name=Anna|invalid=true|errors=2|assoc=true|account=true|table=orm_thing_defaults|count=1|exists=true|destroyed=true|gone=true|alias=true|virtual=true")
+  end
+
+  it "supports ORM scopes, chaining, and association options" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/orm-rel"))
+    expect(r.output).to eq("scope=1/2/Alpha/2|assoc=2/true/true/true/true/true/true|hooks=true/true|usage=true/true")
+  end
+
   it "caches GET pages and negotiates gzip responses" do
     plain = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/"))
     expect(plain.output).to eq("home")
@@ -436,5 +569,11 @@ describe "mountain" do
     expect(decoded.output).to contain("cache-me-")
     expect(MountainSpecHelper.read(raw).byte_at(0)).to eq(31)
     expect(MountainSpecHelper.read(raw).byte_at(1)).to eq(139)
+    qhdr = state.tmp + "/gzip-query.hdr"
+    qraw = state.tmp + "/gzip-query.body"
+    qgz = MountainSpecHelper.run("curl -s --max-time 3 -H 'Accept-Encoding: gzip' -D " + MountainSpecHelper.quote(qhdr) + " -o " + MountainSpecHelper.quote(qraw) + " " + MountainSpecHelper.quote(state.base + "/gzip-probe?nc=1"))
+    expect(qgz.status).to eq(0)
+    expect(MountainSpecHelper.read(qhdr).downcase).not_to contain("content-encoding: gzip")
+    expect(MountainSpecHelper.read(qraw).starts_with("cache-me-")).to be_true
   end
 end

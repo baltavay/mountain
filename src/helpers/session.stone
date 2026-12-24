@@ -24,7 +24,8 @@ module Mountain::Session
     arr = Std::Json.array_new
     rest = s
     guard = 0
-    while guard < 16
+    limit = s.length + 1
+    while guard < limit
       dot = rest.index_of(".")
       if dot >= 0
         Std::Json.array_push(arr, Std::Json.from_string(rest.substring(0, dot)))
@@ -52,6 +53,19 @@ module Mountain::Session
     true
   end
 
+  # Parses a bounded non-negative decimal claim; returns -1 when malformed or
+  # longer than `max_digits` (preventing integer overflow before range checks).
+  def self.claim_uint(s : String, max_digits : Int) : Int
+    return -1 unless Mountain::Session.digits(s)
+    return -1 if s.length > max_digits
+
+    s.to_i
+  end
+
+  def self.token_bounds_ok?(token : String) : Bool
+    token != "" && token.length <= 256
+  end
+
   # Issues a signed token for `uid` at `now` with `fingerprint`.
   def self.issue(uid : Int, fingerprint : String, now : Int, secret : String) : String
     msg = "v1." + Mountain::Strings.int_to_str(uid) + "." + Mountain::Strings.int_to_str(now) + "." + fingerprint
@@ -61,7 +75,7 @@ module Mountain::Session
 
   # Extracts the uid claim after validating token shape (no signature check).
   def self.uid_claim(token : String) : Int
-    return 0 if token == ""
+    return 0 unless Mountain::Session.token_bounds_ok?(token)
 
     parts = Mountain::Session.split_parts(token)
     return 0 if Std::Json.array_len(parts) != 5
@@ -71,16 +85,20 @@ module Mountain::Session
     p2 = Std::Json.as_string(Std::Json.array_get(parts, 2))
     p3 = Std::Json.as_string(Std::Json.array_get(parts, 3))
     p4 = Std::Json.as_string(Std::Json.array_get(parts, 4))
-    return 0 if p0 != "v1" || !Mountain::Session.digits(p1) || !Mountain::Session.digits(p2)
+    return 0 if p0 != "v1"
+
+    uid = Mountain::Session.claim_uint(p1, 18)
+    issued = Mountain::Session.claim_uint(p2, 12)
+    return 0 if uid < 0 || issued < 0
 
     return 0 if p3.length != 32 || p4.length != 64
 
-    p1.to_i
+    uid
   end
 
   # Extracts the fingerprint claim after validating token shape.
   def self.fingerprint_claim(token : String) : String
-    return "" if token == ""
+    return "" unless Mountain::Session.token_bounds_ok?(token)
 
     parts = Mountain::Session.split_parts(token)
     return "" if Std::Json.array_len(parts) != 5
@@ -90,7 +108,11 @@ module Mountain::Session
     p2 = Std::Json.as_string(Std::Json.array_get(parts, 2))
     p3 = Std::Json.as_string(Std::Json.array_get(parts, 3))
     p4 = Std::Json.as_string(Std::Json.array_get(parts, 4))
-    return "" if p0 != "v1" || !Mountain::Session.digits(p1) || !Mountain::Session.digits(p2)
+    return "" if p0 != "v1"
+
+    uid = Mountain::Session.claim_uint(p1, 18)
+    issued = Mountain::Session.claim_uint(p2, 12)
+    return "" if uid < 0 || issued < 0
 
     return "" if p3.length != 32 || p4.length != 64
 
@@ -100,7 +122,8 @@ module Mountain::Session
   # Verifies token signature, expiry and expected fingerprint; returns uid or 0.
   def self.verify(token : String, expected_fingerprint : String, now : Int, secret : String,
     ttl : Int) : Int
-    return 0 if token == ""
+    return 0 unless Mountain::Session.token_bounds_ok?(token)
+    return 0 if ttl < 0
 
     parts = Mountain::Session.split_parts(token)
     return 0 if Std::Json.array_len(parts) != 5
@@ -110,18 +133,17 @@ module Mountain::Session
     p2 = Std::Json.as_string(Std::Json.array_get(parts, 2))
     p3 = Std::Json.as_string(Std::Json.array_get(parts, 3))
     p4 = Std::Json.as_string(Std::Json.array_get(parts, 4))
-    return 0 if p0 != "v1" || !Mountain::Session.digits(p1) || !Mountain::Session.digits(p2)
+    return 0 if p0 != "v1"
 
+    uid = Mountain::Session.claim_uint(p1, 18)
+    issued = Mountain::Session.claim_uint(p2, 12)
+    return 0 if uid <= 0 || issued < 0
     return 0 if p3.length != 32 || p4.length != 64
 
     msg = "v1." + p1 + "." + p2 + "." + p3
     expected = Std::Crypto.hmac_sha256_hex(secret, msg)
     return 0 unless Mountain::Session.constant_time_equal(p4, expected)
 
-    uid = p1.to_i
-    return 0 if uid <= 0
-
-    issued = p2.to_i
     return 0 if issued > now || now - issued > ttl
 
     return 0 unless Mountain::Session.constant_time_equal(p3, expected_fingerprint)

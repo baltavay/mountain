@@ -1,0 +1,419 @@
+# Rails-like schema dumper/loader.
+#
+# `Mountain::SchemaDumper.dump("db/schema.stone")` writes a Stone schema file
+# with the current SQLite tables, columns, defaults, indexes, foreign keys and
+# latest `schema_migrations` version.
+#
+# The generated file defines `Schema.load`, which runs
+# `Mountain::Schema.define(version: ...)`; require it and call
+# `Mountain::DatabaseTasks.schema_load` (or `Mountain::SchemaDumper.load`).
+module Mountain::SchemaDumper
+  # Optional explicit schema path (set by DatabaseTasks/apps); otherwise
+  # MOUNTAIN_SCHEMA_PATH, app root + db/schema.stone, or db/schema.stone.
+  def self.schema_path : String
+    configured = Std::Process.get("mountain.schema.path")
+    if configured.some? && configured.value != ""
+      return configured.value
+    end
+    env_path = Std::Env.get("MOUNTAIN_SCHEMA_PATH")
+    if env_path != ""
+      return env_path
+    end
+    root = Std::App.root()
+    if root != "" && root != "public"
+      return root + "/db/schema.stone"
+    end
+    "db/schema.stone"
+  end
+
+  def self.set_schema_path(path : String)
+    Std::Process.put("mountain.schema.path", path)
+  end
+
+  def self.dump_after_migration? : Bool
+    configured = Std::Process.get("mountain.schema.dump_after_migration")
+    if configured.some? && configured.value != ""
+      return configured.value != "0"
+    end
+    true
+  end
+
+  def self.set_dump_after_migration(value : Bool)
+    Std::Process.put("mountain.schema.dump_after_migration", value ? "1" : "0")
+  end
+
+  def self.parent_dir(path : String) : String
+    i = path.length - 1
+    while i >= 0
+      if path.byte_at(i) == 47
+        return path.substring(0, i) if i > 0
+        return "/"
+      end
+      i = i - 1
+    end
+    ""
+  end
+
+  def self.stone_string(value : String) : String
+    s = Mountain::Strings.replace_all(value, "\\", "\\\\")
+    s = Mountain::Strings.replace_all(s, "\"", "\\\"")
+    s = Mountain::Strings.replace_all(s, "\n", "\\n")
+    s = Mountain::Strings.replace_all(s, "\r", "\\r")
+    s = Mountain::Strings.replace_all(s, "\t", "\\t")
+    "\"" + s + "\""
+  end
+
+  def self.column_indent : String
+    "    "
+  end
+
+  def self.schema_version : String
+    exists = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'schema_migrations'")
+    return "" if exists == 0
+
+    Mountain::DB.scalar(Mountain::ORM.db(), "select coalesce(max(version), '') from schema_migrations")
+  end
+
+  def self.base_type(typ : String) : String
+    low = typ.downcase.strip
+    paren = low.index_of("(")
+    if paren >= 0
+      low = low.substring(0, paren)
+    end
+    low.strip
+  end
+
+  def self.type_arg(typ : String) : String
+    paren = typ.index_of("(")
+    return "" if paren < 0
+
+    close = typ.index_of(")")
+    return "" if close <= paren
+
+    typ.substring(paren + 1, close - paren - 1).strip
+  end
+
+  def self.decode_sql_string(raw : String) : String
+    s = raw.strip
+    if s.length >= 2 && s.starts_with("'") && s.ends_with("'")
+      inner = s.substring(1, s.length - 2)
+      return Mountain::Strings.replace_all(inner, "''", "'")
+    end
+    s
+  end
+
+  def self.is_int_literal(raw : String) : Bool
+    s = raw.strip
+    return false if s == ""
+
+    i = 0
+    if s.byte_at(0) == 45 || s.byte_at(0) == 43
+      i = 1
+    end
+    return false if i >= s.length
+    start = i
+    while i < s.length
+      c = s.byte_at(i)
+      return false if c < 48 || c > 57
+      i = i + 1
+    end
+    i > start
+  end
+
+  def self.is_float_literal(raw : String) : Bool
+    s = raw.strip
+    return false if s == ""
+
+    i = 0
+    if s.byte_at(0) == 45 || s.byte_at(0) == 43
+      i = 1
+    end
+    digits = 0
+    dots = 0
+    while i < s.length
+      c = s.byte_at(i)
+      if c >= 48 && c <= 57
+        digits = digits + 1
+      elsif c == 46
+        dots = dots + 1
+        return false if dots > 1
+      else
+        return false
+      end
+      i = i + 1
+    end
+    digits > 0
+  end
+
+  def self.raw_column_line(name : String, typ : String, notnull : Bool,
+    dflt : String) : String
+    line = "    t.column_raw " + Mountain::SchemaDumper.stone_string(name) + ", " + Mountain::SchemaDumper.stone_string(typ)
+    line = line + ", null: false" if notnull
+    if dflt != "" && dflt != "NULL"
+      line = line + ", default_sql: " + Mountain::SchemaDumper.stone_string(dflt)
+    end
+    line
+  end
+
+  def self.column_definition(name : String, typ : String, notnull : Bool,
+    dflt : String) : String
+    base = Mountain::SchemaDumper.base_type(typ)
+    arg = Mountain::SchemaDumper.type_arg(typ)
+    has_def = dflt != "" && dflt != "NULL"
+    quoted = has_def && dflt.strip.starts_with("'") && dflt.strip.ends_with("'")
+    line = "    t."
+    if base == "varchar" || base == "char" || base == "string"
+      line = line + "string " + Mountain::SchemaDumper.stone_string(name)
+      if arg != "" && Mountain::SchemaDumper.is_int_literal(arg)
+        line = line + ", limit: " + arg
+      end
+      line = line + ", null: false" if notnull
+      if has_def
+        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+        line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
+      end
+      return line
+    end
+    if base == "text" || base == "clob"
+      line = line + "text " + Mountain::SchemaDumper.stone_string(name)
+      line = line + ", null: false" if notnull
+      if has_def
+        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+        line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
+      end
+      return line
+    end
+    if base == "integer" || base == "int" || base == "tinyint" || base == "smallint" || base == "mediumint"
+      line = line + "integer " + Mountain::SchemaDumper.stone_string(name)
+      line = line + ", null: false" if notnull
+      if has_def
+        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless Mountain::SchemaDumper.is_int_literal(dflt)
+        line = line + ", default: " + dflt.strip
+      end
+      return line
+    end
+    if base == "bigint"
+      line = line + "bigint " + Mountain::SchemaDumper.stone_string(name)
+      line = line + ", null: false" if notnull
+      if has_def
+        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless Mountain::SchemaDumper.is_int_literal(dflt)
+        line = line + ", default: " + dflt.strip
+      end
+      return line
+    end
+    if base == "boolean" || base == "bool"
+      line = line + "boolean " + Mountain::SchemaDumper.stone_string(name)
+      line = line + ", null: false" if notnull
+      if has_def
+        if dflt.strip == "1"
+          line = line + ", default: true"
+        elsif dflt.strip == "0"
+          line = line + ", default: false, has_default: true"
+        else
+          return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
+        end
+      end
+      return line
+    end
+    if base == "float" || base == "real" || base == "double" || base == "double precision"
+      line = line + "float " + Mountain::SchemaDumper.stone_string(name)
+      line = line + ", null: false" if notnull
+      if has_def
+        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless Mountain::SchemaDumper.is_float_literal(dflt)
+        line = line + ", default: " + dflt.strip
+      end
+      return line
+    end
+    if base == "datetime" || base == "timestamp" || base == "date" || base == "time"
+      method = base == "timestamp" ? "datetime" : base
+      line = line + method + " " + Mountain::SchemaDumper.stone_string(name)
+      if base == "datetime" && arg != "" && Mountain::SchemaDumper.is_int_literal(arg)
+        line = line + ", precision: " + arg
+      end
+      line = line + ", null: false" if notnull
+      if has_def
+        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+        line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
+      end
+      return line
+    end
+    if base == "json" || base == "jsonb"
+      line = line + "json " + Mountain::SchemaDumper.stone_string(name)
+      line = line + ", null: false" if notnull
+      if has_def
+        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+        line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
+      end
+      return line
+    end
+    if base == "blob" || base == "binary" || base == "varbinary"
+      line = line + "binary " + Mountain::SchemaDumper.stone_string(name)
+      line = line + ", null: false" if notnull
+      return line unless has_def
+      return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
+    end
+    if base == "decimal" || base == "numeric"
+      line = line + "decimal " + Mountain::SchemaDumper.stone_string(name)
+      if arg != ""
+        comma = arg.index_of(",")
+        if comma >= 0
+          prec = arg.substring(0, comma).strip
+          scale = arg.substring(comma + 1, arg.length - comma - 1).strip
+          line = line + ", precision: " + prec + ", scale: " + scale
+        else
+          line = line + ", precision: " + arg
+        end
+      end
+      line = line + ", null: false" if notnull
+      return line unless has_def
+      return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
+    end
+    Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
+  end
+
+  def self.index_columns(index_name : String) : String
+    r = Mountain::ORM.query("pragma index_info(" + Mountain::ORM.quote_ident(index_name) + ")")
+    out = ""
+    i = 0
+    n = Mountain::DB.rows(r)
+    while i < n
+      name = Mountain::DB.get(r, i, 2)
+      if name == ""
+        return ""
+      end
+      out = out + ", " if out != ""
+      out = out + name
+      i = i + 1
+    end
+    out
+  end
+
+  def self.dump_table(out : String, table : String) : String
+    info = Mountain::ORM.query("pragma table_info(" + Mountain::ORM.quote_ident(table) + ")")
+    rows = Mountain::DB.rows(info)
+    pk_count = 0
+    id_auto = false
+    i = 0
+    while i < rows
+      pk = Mountain::DB.geti(info, i, 5)
+      pk_count = pk_count + 1 if pk > 0
+      i = i + 1
+    end
+    if pk_count == 1
+      i = 0
+      while i < rows
+        name = Mountain::DB.get(info, i, 1)
+        typ = Mountain::DB.get(info, i, 2).downcase
+        pk = Mountain::DB.geti(info, i, 5)
+        if pk > 0 && name == "id" && (typ == "integer" || typ == "int" || typ == "bigint")
+          id_auto = true
+        end
+        i = i + 1
+      end
+    end
+    out = out + "  create_table " + Mountain::SchemaDumper.stone_string(table)
+    if !id_auto
+      out = out + ", id: false"
+    end
+    out = out + " do |t|\n"
+    i = 0
+    while i < rows
+      name = Mountain::DB.get(info, i, 1)
+      typ = Mountain::DB.get(info, i, 2)
+      typ = "text" if typ == ""
+      notnull = Mountain::DB.geti(info, i, 3) != 0
+      dflt = Mountain::DB.get(info, i, 4)
+      pk = Mountain::DB.geti(info, i, 5)
+      skip = id_auto && pk > 0 && name == "id"
+      if !skip
+        line = ""
+        if pk > 0
+          line = "    t.primary_key " + Mountain::SchemaDumper.stone_string(name) + ", " + Mountain::SchemaDumper.stone_string(typ)
+        else
+          line = Mountain::SchemaDumper.column_definition(name, typ, notnull, dflt)
+        end
+        out = out + line + "\n"
+      end
+      i = i + 1
+    end
+    fks = Mountain::ORM.query("pragma foreign_key_list(" + Mountain::ORM.quote_ident(table) + ")")
+    fi = 0
+    fn = Mountain::DB.rows(fks)
+    while fi < fn
+      from_col = Mountain::DB.get(fks, fi, 3)
+      to_table = Mountain::DB.get(fks, fi, 2)
+      to_col = Mountain::DB.get(fks, fi, 4)
+      to_col = "id" if to_col == ""
+      if from_col != "" && to_table != ""
+        line = Mountain::SchemaDumper.column_indent()
+        line = line + "t.foreign_key " + Mountain::SchemaDumper.stone_string(from_col) + ", " + Mountain::SchemaDumper.stone_string(to_table) + ", " + Mountain::SchemaDumper.stone_string(to_col)
+        out = out + line + "\n"
+      end
+      fi = fi + 1
+    end
+    out = out + "  end\n"
+    idx = Mountain::ORM.query("pragma index_list(" + Mountain::ORM.quote_ident(table) + ")")
+    ii = 0
+    inum = Mountain::DB.rows(idx)
+    while ii < inum
+      idx_name = Mountain::DB.get(idx, ii, 1)
+      uniq = Mountain::DB.geti(idx, ii, 2) != 0
+      origin = Mountain::DB.get(idx, ii, 3)
+      partial = Mountain::DB.geti(idx, ii, 4) != 0
+      if origin != "pk" && !partial
+        cols = Mountain::SchemaDumper.index_columns(idx_name)
+        if cols != ""
+          out_name = idx_name
+          if out_name.starts_with("sqlite_autoindex")
+            out_name = Mountain::Schema.index_name(table, cols)
+          end
+          line = "  add_index " + Mountain::SchemaDumper.stone_string(table) + ", " + Mountain::SchemaDumper.stone_string(cols) + ", unique: " + (uniq ? "true" : "false") + ", name: " + Mountain::SchemaDumper.stone_string(out_name)
+          out = out + line + "\n"
+        end
+      end
+      ii = ii + 1
+    end
+    out
+  end
+
+  def self.dump_string : String
+    out = "# This file is auto-generated from the current database schema.\n"
+    out = out + "# Run `Mountain::SchemaDumper.dump(\"db/schema.stone\")` to refresh it.\n"
+    version = Mountain::SchemaDumper.schema_version()
+    if version == ""
+      out = out + "Mountain::Schema.define do\n"
+    else
+      out = out + "Mountain::Schema.define(version: " + Mountain::SchemaDumper.stone_string(version) + ") do\n"
+    end
+    tables = Mountain::ORM.query("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not in ('schema_migrations','ar_internal_metadata') order by name asc")
+    ti = 0
+    tn = Mountain::DB.rows(tables)
+    while ti < tn
+      table = Mountain::DB.get(tables, ti, 0)
+      out = Mountain::SchemaDumper.dump_table(out, table)
+      ti = ti + 1
+    end
+    out = out + "end\n"
+    out
+  end
+
+  def self.dump(path : String = "db/schema.stone") : Bool
+    content = Mountain::SchemaDumper.dump_string()
+    parent = Mountain::SchemaDumper.parent_dir(path)
+    Std::Fs.mkdirs(parent) if parent != "" && parent != "."
+    result = Std::Fs.write(path, content)
+    result.ok?
+  end
+
+  def self.dump_to(path : String = "db/schema.stone") : Bool
+    Mountain::SchemaDumper.dump(path)
+  end
+
+  def self.dump_default : Bool
+    Mountain::SchemaDumper.dump(Mountain::SchemaDumper.schema_path())
+  end
+
+  def self.load : Bool
+    MountainSchemaRunner.run()
+  end
+end

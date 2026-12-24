@@ -1,0 +1,3 @@
+html do |h|
+  h.h1 "Auto " + @auto_name
+end

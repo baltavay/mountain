@@ -145,26 +145,50 @@ module Mountain::Router
     Mountain::Params.csv_has(only, name)
   end
 
-  # Runs controller callbacks around an action body, falling back to the
-  # conventional view when the action returns an empty body, then writes the
-  # negotiated response body.
-  def self.render_action_body(ctx : Mountain::Context,
-    controller : Mountain::ResourceActions, action : String,
-    body : Proc(String))
-    rendered = controller.run_action_callbacks(ctx, action, proc do
-      result = body.call
-      if result == "" && ctx.response.body == "" && ctx.response.status == 200 && !ctx.halted
-        result = controller.default_render(action)
-      end
-      result
-    end)
-    ctx.write_format_body(ctx.format, rendered) if rendered != "" && ctx.response.body == ""
+  # Array-based filters used by controller callbacks (`only: %i[show edit]`).
+  def self.action_enabled_list(name : String, only : Array(String),
+    except : Array(String)) : Bool
+    except.each do |action|
+      return false if action == name
+    end
+    return true if only.length == 0
+
+    only.each do |action|
+      return true if action == name
+    end
+    false
   end
 
-  # Registers Rails-style RESTful routes for one controller factory.
-  # GET/POST /resources, GET /resources/new, GET /resources/:id,
-  # GET /resources/:id/edit, PATCH/PUT /resources/:id, DELETE /resources/:id.
-  def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+  # Runs callbacks around a Void MVC action. When the action did not write a
+  # response (the normal Rails-style case), renders the companion view
+  # automatically and writes the negotiated response body.
+  def self.render_view_action_body(ctx : Mountain::Context,
+    controller : Mountain::ViewResourceActions, action : String,
+    body : Proc(Void))
+    ctx.set_attr("mountain.action", action)
+    controller.run_view_action_callbacks(ctx, action, body)
+    if !ctx.halted && ctx.attr("mountain.responded") == "" && ctx.response.body == "" && ctx.response.status == 200
+      rendered = controller.default_render(action)
+      ctx.write_format_body(ctx.format, rendered) if rendered != ""
+    end
+  end
+
+  # Runs callbacks and automatic per-action view rendering for any
+  # ControllerBase controller (including custom non-REST actions).
+  def self.render_base_view_action_body(ctx : Mountain::Context,
+    controller : Mountain::ControllerBase, action : String,
+    body : Proc(Void))
+    ctx.set_attr("mountain.action", action)
+    controller.run_view_action_callbacks(ctx, action, body)
+    if !ctx.halted && ctx.attr("mountain.responded") == "" && ctx.response.body == "" && ctx.response.status == 200
+      rendered = controller.default_render(action)
+      ctx.write_format_body(ctx.format, rendered) if rendered != ""
+    end
+  end
+
+  # Registers Rails-style RESTful routes for one MVC controller factory.
+  # Actions are Void methods; companion views render automatically.
+  def resources(pattern : String, factory : Proc(Mountain::Context, Mountain::ViewResourceActions),
     only : String = "", except : String = "", param : String = "id",
     view : String = "")
     controller_key = view
@@ -174,7 +198,7 @@ module Mountain::Router
       get(pattern) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "index", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "index", proc do
           controller.index
         end)
       end
@@ -183,7 +207,7 @@ module Mountain::Router
       get(Mountain::Params.join_path(pattern, "/new")) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "new", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "new", proc do
           controller.new
         end)
       end
@@ -192,7 +216,7 @@ module Mountain::Router
       post(pattern) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "create", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "create", proc do
           controller.create
         end)
       end
@@ -201,7 +225,7 @@ module Mountain::Router
       get(Mountain::Params.join_path(pattern, member + "/edit")) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "edit", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "edit", proc do
           controller.edit
         end)
       end
@@ -210,7 +234,7 @@ module Mountain::Router
       get(Mountain::Params.join_path(pattern, member)) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "show", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "show", proc do
           controller.show
         end)
       end
@@ -219,7 +243,7 @@ module Mountain::Router
       add("PATCH PUT", Mountain::Params.join_path(pattern, member)) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "update", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "update", proc do
           controller.update
         end)
       end
@@ -228,15 +252,16 @@ module Mountain::Router
       delete(Mountain::Params.join_path(pattern, member)) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "destroy", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "destroy", proc do
           controller.destroy
         end)
       end
     end
   end
 
+  # Registers a Rails-style singular MVC resource route.
   # Registers Rails-style singular resource routes (no `:id` segment).
-  def resource(pattern : String, factory : Proc(Mountain::Context, Mountain::ResourceActions),
+  def resource(pattern : String, factory : Proc(Mountain::Context, Mountain::ViewResourceActions),
     only : String = "", except : String = "", view : String = "")
     controller_key = view
     controller_key = Mountain::Router.view_key(@prefix, pattern) if controller_key == ""
@@ -244,7 +269,7 @@ module Mountain::Router
       get(pattern) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "show", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "show", proc do
           controller.show
         end)
       end
@@ -253,7 +278,7 @@ module Mountain::Router
       get(Mountain::Params.join_path(pattern, "/new")) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "new", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "new", proc do
           controller.new
         end)
       end
@@ -262,7 +287,7 @@ module Mountain::Router
       post(pattern) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "create", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "create", proc do
           controller.create
         end)
       end
@@ -271,7 +296,7 @@ module Mountain::Router
       get(Mountain::Params.join_path(pattern, "/edit")) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "edit", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "edit", proc do
           controller.edit
         end)
       end
@@ -280,7 +305,7 @@ module Mountain::Router
       add("PATCH PUT", pattern) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "update", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "update", proc do
           controller.update
         end)
       end
@@ -289,7 +314,7 @@ module Mountain::Router
       delete(pattern) do |ctx|
         controller = factory.call(ctx)
         ctx.set_attr("mountain.controller", controller_key)
-        Mountain::Router.render_action_body(ctx, controller, "destroy", proc do
+        Mountain::Router.render_view_action_body(ctx, controller, "destroy", proc do
           controller.destroy
         end)
       end
@@ -305,7 +330,7 @@ module Mountain::Router
   # parameters and method-mismatch metadata into `ctx` (request-scoped), never
   # into the shared router, so concurrent worker threads are safe.
   def resolve(ctx : Mountain::Context) : Int
-    segs = Mountain::Params.split_path(ctx.route_path)
+    segs = Mountain::Params.split_path(ctx.route_path, false)
     best = -1
     best_score = -1
     best_rank = -1

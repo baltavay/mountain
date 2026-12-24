@@ -1,0 +1,53 @@
+# Rails-like database task entry points.
+#
+#   Mountain::DatabaseTasks.migrate
+#   Mountain::DatabaseTasks.rollback(1)
+#   Mountain::DatabaseTasks.seed
+#   Mountain::DatabaseTasks.setup
+#   Mountain::DatabaseTasks.status
+module Mountain::DatabaseTasks
+  def self.migrate : Bool
+    Mountain::Migrator.migrate_all()
+  end
+
+  def self.rollback(steps : Int = 1) : Bool
+    Mountain::Migrator.rollback_steps(steps)
+  end
+
+  def self.seed : Bool
+    Mountain::Seeds.run()
+  end
+
+  def self.setup : Bool
+    return false unless Mountain::Migrator.migrate_all()
+    Mountain::Seeds.run()
+  end
+
+  def self.status : Array(String)
+    Mountain::Migrator.status()
+  end
+
+  def self.schema_load : Bool
+    Mountain::SchemaDumper.load()
+  end
+
+  def self.schema_path : String
+    Mountain::SchemaDumper.schema_path()
+  end
+
+  def self.set_schema_path(path : String)
+    Mountain::SchemaDumper.set_schema_path(path)
+  end
+
+  def self.set_dump_schema_after_migration(value : Bool)
+    Mountain::SchemaDumper.set_dump_after_migration(value)
+  end
+
+  def self.dump_schema(path : String = "db/schema.stone") : Bool
+    Mountain::SchemaDumper.dump(path)
+  end
+
+  def self.dump_default_schema : Bool
+    Mountain::SchemaDumper.dump_default()
+  end
+end

@@ -17,6 +17,12 @@ module Mountain::Context
   # Translation catalog used by `ctx.t`.
   translator : Mountain::I18n
 
+  # Application credentials used for signing and encrypted cookies.
+  credentials : Mountain::Credentials
+
+  # Cookie name used by the cookie-backed session store.
+  session_cookie_name : String
+
   # Negotiated request format.
   format : Mountain::Format
 
@@ -29,8 +35,11 @@ module Mountain::Context
   # Decoded path used for route resolution (path extension stripped).
   route_path : String
 
-  # Incoming HTTP request.
-  request : Std::Http::Request
+  # Underlying raw HTTP request.
+  http_request : Std::Http::Request
+
+  # Parsed JSON body parameter object (0 when the body is not JSON).
+  json_body_params : Int
 
   # Outgoing HTTP response.
   response : Std::Http::Response
@@ -102,19 +111,23 @@ module Mountain::Context
   def initialize(@http : Std::Http::Context,
     formats : Mountain::FormatRegistry = Mountain::Formats.default_registry,
     translator : Mountain::I18n = Mountain::I18n.new,
-    views : Mountain::ViewRegistry = Mountain::ViewRegistry.new)
-    @request = @http.request
+    views : Mountain::ViewRegistry = Mountain::ViewRegistry.new,
+    credentials : Mountain::Credentials = Mountain::Credentials.new,
+    session_cookie_name : String = "_mountain_session")
+    raw = @http.request
+    @http_request = raw
     @response = @http.response
-    @method = Mountain::Params.normalize_method(@request.method)
+    @method = Mountain::Params.normalize_method(raw.method)
     @effective_method = @method
-    @path = Mountain::Params.normalize_path(Std::Url.decode(@request.path))
-    @query = @request.query
-    @body = @request.body
-    @content_type = @request.content_type
-    @locale = @request.locale
-    @referer = @request.referer
-    @user_agent = @request.user_agent
-    @remote_addr = @request.remote_addr
+    @path = Mountain::Params.normalize_path(Std::Url.decode(raw.path))
+    @query = raw.query
+    @body = raw.body
+    @content_type = raw.content_type
+    @locale = raw.locale
+    @referer = raw.referer
+    @user_agent = raw.user_agent
+    @remote_addr = raw.remote_addr
+    @json_body_params = Mountain::Params.parse_json_body(@body, @content_type)
     empty = Mountain::Params.empty_hash
     @path_params = empty
     @query_params = empty
@@ -129,10 +142,12 @@ module Mountain::Context
         @form_params = Std::Http::Multipart.fields(@body, @content_type)
       end
     end
-    @cookies = Mountain::Params.parse_cookies(@request.cookies) if @request.cookies.length > 0
+    @cookies = Mountain::Params.parse_cookies(raw.cookies) if raw.cookies.length > 0
     @formats = formats
     @translator = translator
     @views = views
+    @credentials = credentials
+    @session_cookie_name = session_cookie_name
     @format = @formats.default
     @format_known = true
     @format_from_path = false
@@ -171,7 +186,7 @@ module Mountain::Context
         return
       end
     end
-    accept = @request.header("accept")
+    accept = @http_request.header("accept")
     if accept != ""
       entries = Mountain::Formats.accept_types(accept)
       wildcard = false
@@ -245,25 +260,47 @@ module Mountain::Context
     ""
   end
 
-  # Looks up a parameter in path, query, then form order.
+  # Looks up a merged parameter (path, query, form, multipart, or JSON body).
   def param(name : String) : String
-    return @path_params[name] if @path_params.has?(name)
-
-    return @query_params[name] if @query_params.has?(name)
-
-    return @form_params[name] if @form_params.has?(name)
-
-    ""
+    params.get(name)
   end
 
-  # Returns true when any parameter source contains `name`.
+  # Returns true when the merged parameter tree contains `name`.
   def has_param(name : String) : Bool
-    @path_params.has?(name) || @query_params.has?(name) || @form_params.has?(name)
+    params.has?(name)
   end
 
-  # Returns the numeric `id` path parameter, or 0 when absent or invalid.
+  # Returns the numeric `id` parameter, or 0 when absent or invalid.
   def id : Int
-    path_param("id").to_i
+    params.id
+  end
+
+  # Returns the Rails-style request object for this context.
+  def request : Mountain::Request
+    Mountain::Request.new(self)
+  end
+
+  # Returns the raw HTTP request underlying this context.
+  def raw_request : Std::Http::Request
+    @http_request
+  end
+
+  # Returns the merged nested request parameter bag.
+  def params : Mountain::ActionParams
+    Mountain::ActionParams.new(self)
+  end
+
+  # Returns the application signing secret (`SECRET_KEY_BASE` or credentials).
+  # Production requires an explicit secret; development/test use a local
+  # fallback so signed cookies work out of the box.
+  def secret_key_base : String
+    configured = @credentials.secret_key_base
+    return configured if configured != ""
+
+    if Mountain::Environment.production?
+      panic("SECRET_KEY_BASE is not configured")
+    end
+    "mountain-development-secret"
   end
 
   # Returns a cookie value or an empty string.
@@ -289,22 +326,22 @@ module Mountain::Context
 
   # Returns the parsed request headers.
   def request_headers : Std::Http::Headers
-    @request.headers
+    @http_request.headers
   end
 
   # Returns the first value for request header `name`.
   def request_header(name : String) : String
-    @request.header(name)
+    @http_request.header(name)
   end
 
   # Returns true when request header `name` is present.
   def has_request_header?(name : String) : Bool
-    @request.has_header?(name)
+    @http_request.has_header?(name)
   end
 
   # Returns all values for request header `name`.
   def request_header_values(name : String) : Array(String)
-    @request.header_values(name)
+    @http_request.header_values(name)
   end
 
   # Returns the current response headers as a mutable collection.

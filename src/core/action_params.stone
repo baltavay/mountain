@@ -1,58 +1,157 @@
 require "std/http"
+require "std/json"
 
-# Request parameter bag exposed as `params` in Mountain controllers.
+# Rails-style nested request parameter bag exposed as `params` in controllers
+# and views. Merges path, query, form/multipart, and JSON body parameters into
+# one nested tree; path parameters take precedence over body and query values.
 module Mountain::ActionParams
   # Request context this parameter bag reads from.
   ctx : Mountain::Context
 
-  def initialize(@ctx : Mountain::Context)
+  # Root JSON object containing the merged parameter tree.
+  root : Int
+
+  def initialize(@ctx : Mountain::Context, root_override : Int = -1)
+    if root_override >= 0
+      @root = root_override
+    else
+      @root = Mountain::Params.build_params_root(@ctx)
+    end
   end
 
-  # Returns a path, query, or form parameter.
+  # Returns the raw JSON object handle for the merged parameter tree.
+  def raw_root : Int
+    @root
+  end
+
+  # Returns the raw JSON node for top-level key `name`, or 0 when absent.
+  def node(name : String) : Int
+    return 0 if @root == 0 || !Std::Json.is_object(@root)
+    return 0 if name == ""
+
+    v = Std::Json.lookup(@root, name)
+    return v if v != 0
+    return 0 unless name.contains("[")
+    Mountain::Params.lookup_nested(@root, name)
+  end
+
+  # Returns a path, query, body, or merged parameter as a string.
   def get(name : String) : String
-    @ctx.param(name)
+    v = node(name)
+    return "" if v == 0
+
+    Mountain::Params.json_string(v)
   end
 
-  # Returns a nested strong-parameter group for `key`.
+  # Returns a parameter or `fallback` when absent/empty.
+  def fetch(name : String, fallback : String = "") : String
+    return fallback if !has?(name)
+
+    get(name)
+  end
+
+  # Returns true when the parameter tree contains `name`.
+  def has?(name : String) : Bool
+    node(name) != 0
+  end
+
+  # Returns a nested strong-parameter group for `key`. Missing keys yield an
+  # empty group rather than raising, preserving the existing Mountain API.
   def require(key : String) : Mountain::ParameterGroup
-    Mountain::ParameterGroup.new(self, key)
+    Mountain::ParameterGroup.new(self, key, node(key))
   end
 
-  # Permits only the listed top-level names.
+  # Returns a nested parameter group for `key`.
+  def group(key : String) : Mountain::ParameterGroup
+    Mountain::ParameterGroup.new(self, key, node(key))
+  end
+
+  # Permits only the listed top-level names, returning a scalar string hash.
   def permit(names : Array(String)) : Hash(String, String)
     out : Hash(String, String) = {}
     names.each do |name|
-      out[name] = @ctx.param(name) if @ctx.has_param(name)
+      out[name] = get(name) if has?(name)
     end
     out
   end
 
-  # Returns a parameter from a parsed body, including multipart text fields.
+  # Returns every top-level parameter as a string hash.
+  def to_h : Hash(String, String)
+    out : Hash(String, String) = {}
+    return out if @root == 0 || !Std::Json.is_object(@root)
+
+    i = 0
+    n = Std::Json.object_len(@root)
+    while i < n
+      k = Std::Json.object_key(@root, i)
+      v = Std::Json.object_value(@root, i)
+      out[k] = Mountain::Params.json_string(v)
+      i = i + 1
+    end
+    out
+  end
+
+  # Returns all top-level parameter names.
+  def keys : Array(String)
+    out : Array(String) = []
+    return out if @root == 0 || !Std::Json.is_object(@root)
+
+    i = 0
+    n = Std::Json.object_len(@root)
+    while i < n
+      out.push(Std::Json.object_key(@root, i))
+      i = i + 1
+    end
+    out
+  end
+
+  def empty? : Bool
+    @root == 0 || !Std::Json.is_object(@root) || Std::Json.object_len(@root) == 0
+  end
+
+  def present? : Bool
+    !empty?
+  end
+
+  # Backwards-compatible body lookup. The unified parameter tree already
+  # includes JSON, URL-encoded form, and multipart text fields.
   def value(name : String) : String
-    Std::Http::Form.value(@ctx.body, @ctx.content_type, name)
+    get(name)
   end
 
   # Returns true when any parameter source contains `name`.
-  def has?(name : String) : Bool
-    @ctx.has_param(name)
-  end
-
-  # Returns true when the parsed body contains `name`.
   def has_value?(name : String) : Bool
-    Std::Http::Form.has_value?(@ctx.body, @ctx.content_type, name)
+    has?(name) || Std::Http::Form.has_value?(@ctx.body, @ctx.content_type, name)
   end
 
-  # Returns every value for a repeated body parameter.
+  # Returns every value for a repeated or array parameter.
   def all(name : String) : Array(String)
+    v = node(name)
+    if v != 0 && Std::Json.is_array(v)
+      out : Array(String) = []
+      i = 0
+      n = Std::Json.array_len(v)
+      while i < n
+        out.push(Mountain::Params.json_string(Std::Json.array_get(v, i)))
+        i = i + 1
+      end
+      return out
+    end
+    if v != 0 && Std::Json.is_string(v)
+      out : Array(String) = [Std::Json.as_string(v)]
+      return out
+    end
     Std::Http::Form.all_values(@ctx.body, @ctx.content_type, name)
   end
 
-  # Returns true for a checked checkbox-like body parameter.
+  # Returns true for a checked checkbox-like parameter.
   def on?(name : String) : Bool
+    v = get(name)
+    return true if v == "on" || v == "1" || v == "true"
     Std::Http::Form.on?(@ctx.body, name)
   end
 
-  # Returns an integer parameter, or `fallback` when blank.
+  # Returns an integer parameter, or `fallback` when blank or non-numeric.
   def int(name : String, fallback : Int = 0) : Int
     raw = get(name).strip
     return fallback if raw == ""
@@ -60,17 +159,25 @@ module Mountain::ActionParams
     raw.to_i
   end
 
-  # Returns an integer body parameter, or `fallback` when blank.
-  def value_int(name : String, fallback : Int = 0) : Int
-    raw = value(name).strip
-    return fallback if raw == ""
-
-    raw.to_i
+  def get_int(name : String, fallback : Int = 0) : Int
+    int(name, fallback)
   end
 
-  # Returns the numeric `id` path parameter.
+  def get_bool(name : String, fallback : Bool = false) : Bool
+    raw = get(name).strip.downcase
+    return true if raw == "true" || raw == "1" || raw == "on" || raw == "yes"
+    return false if raw == "false" || raw == "0" || raw == "off" || raw == "no"
+    fallback
+  end
+
+  # Backwards-compatible body integer lookup.
+  def value_int(name : String, fallback : Int = 0) : Int
+    int(name, fallback)
+  end
+
+  # Returns the numeric `id` parameter (route param wins when present).
   def id : Int
-    @ctx.id
+    get("id").to_i
   end
 
   # Returns a path parameter.

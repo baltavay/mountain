@@ -1,4 +1,104 @@
 # In-process full-page cache for anonymous public GET requests.
+module Mountain::PageCacheCursor
+  rest : String
+  ok : Bool
+
+  def initialize(@rest : String)
+    @ok = true
+  end
+
+  def take(prefix : String) : Bool
+    if !@ok || !@rest.starts_with(prefix)
+      @ok = false
+      return false
+    end
+    @rest = @rest.substring(prefix.length, @rest.length - prefix.length)
+    true
+  end
+
+  def read_field : String
+    return "" unless @ok
+
+    colon = @rest.index_of(":")
+    if colon <= 0
+      @ok = false
+      return ""
+    end
+    digits = @rest.substring(0, colon)
+    i = 0
+    while i < digits.length
+      c = digits.byte_at(i)
+      if c < 48 || c > 57
+        @ok = false
+        return ""
+      end
+      i = i + 1
+    end
+    len = digits.to_i
+    start = colon + 1
+    if len < 0 || start + len > @rest.length
+      @ok = false
+      return ""
+    end
+    val = @rest.substring(start, len)
+    @rest = @rest.substring(start + len, @rest.length - start - len)
+    val
+  end
+
+  def at_end? : Bool
+    @ok && @rest == ""
+  end
+end
+
+# One serialized page-cache entry. Stored as a single cache value so body,
+# content type, headers and gzip variant are read and updated atomically.
+module Mountain::PageCacheEntry
+  content_type : String
+  headers : String
+  gzip : String
+  body : String
+  valid : Bool
+
+  def initialize
+    @content_type = ""
+    @headers = ""
+    @gzip = ""
+    @body = ""
+    @valid = false
+  end
+
+  def self.field(s : String) : String
+    "#{s.length}:" + s
+  end
+
+  def self.encode(content_type : String, headers : String, gzip : String, body : String) : String
+    fct = Mountain::PageCacheEntry.field(content_type)
+    fhd = Mountain::PageCacheEntry.field(headers)
+    fgz = Mountain::PageCacheEntry.field(gzip)
+    fbd = Mountain::PageCacheEntry.field(body)
+    "v2|" + fct + fhd + fgz + fbd
+  end
+
+  def self.decode(raw : String) : Mountain::PageCacheEntry
+    entry = Mountain::PageCacheEntry.new
+    return entry if raw == ""
+    cursor = Mountain::PageCacheCursor.new(raw)
+    return entry unless cursor.take("v2|")
+    ct = cursor.read_field
+    hd = cursor.read_field
+    gz = cursor.read_field
+    bd = cursor.read_field
+    if cursor.at_end?
+      entry.content_type = ct
+      entry.headers = hd
+      entry.gzip = gz
+      entry.body = bd
+      entry.valid = true
+    end
+    entry
+  end
+end
+
 module Mountain::PageCache
   include Mountain::Middleware
 
@@ -12,6 +112,9 @@ module Mountain::PageCache
     if path.starts_with("/admin") || path.starts_with("/rails/active_storage") || path.starts_with("/leads")
       return false
     end
+    if path.starts_with("/uploads/") || path.starts_with("/media/") || path.starts_with("/assets/") || path.starts_with("/css/") || path.starts_with("/js/")
+      return false
+    end
     true
   end
 
@@ -23,115 +126,357 @@ module Mountain::PageCache
     ctx.request.header("accept-encoding").downcase.contains("gzip")
   end
 
-  # Mirrors a cache entry under the raw request signature so the HTTP worker
-  # can serve later matching requests without spawning a request process.
-  def fast_store(ctx : Mountain::Context, body : String, ct : String, gz : String)
-    return if body == "" || ct == ""
-
-    sig = Std::Http.fast_cache_key(ctx.http)
-    return if sig == ""
-
-    base = "fp|" + @prefix + "|" + sig
-    Std::Cache.set(base + "|b", body)
-    Std::Cache.set(base + "|c", ct)
-    Std::Cache.set(base + "|g", gz) if gz != ""
+  def request_cacheable?(ctx : Mountain::Context) : Bool
+    return false if ctx.effective_method != "GET"
+    return false if !ctx.format_known || !cacheable_path(ctx.path)
+    return false if ctx.query.length != 0
+    return false if ctx.has_request_header?("authorization")
+    return false if ctx.has_request_header?("cookie")
+    return false if ctx.has_request_header?("range")
+    cc = ctx.request_header("cache-control").downcase
+    return false if cc.contains("no-store") || cc.contains("no-cache")
+    pragma = ctx.request_header("pragma").downcase
+    return false if pragma.contains("no-cache")
+    true
   end
 
-  def crc_meta(body : String) : String
-    "#{Std::Compression.content_hash(body)}:#{body.length}"
-  end
-
-  # Compress dynamically rendered responses on a content-validated cache so the
-  # zlib cost is paid only when the body changes. This covers query-string
-  # requests that intentionally bypass the full-page cache.
-  def compress_dynamic(ctx : Mountain::Context, nxt : Proc(Void), accept_gzip : Bool)
-    nxt.call
-    return if ctx.response.status != 200
-
-    ct = ctx.response.content_type
-    body = ctx.response.body
-    return if ct == "" || body.length < 256 || !compressible_type(ct) || !accept_gzip
-
-    host = ctx.request.header("host")
-    base = "gz|" + @prefix + "|" + ctx.locale + "|" + host + "|" + ctx.format.symbol.to_s + "|" + ctx.path + "|" + ctx.query
-    meta = crc_meta(body)
-    gkey = base + "|g"
-    mkey = base + "|m"
-    gz = Std::Cache.get(gkey)
-    cached_ok = gz.length > 0 && Std::Cache.get(mkey) == meta
-    if accept_gzip && !cached_ok
-      gz = Std::Compression.gzip(body)
-      if gz.length > 0 && gz.length < body.length
-        Std::Cache.set(gkey, gz)
-        Std::Cache.set(mkey, meta)
-        cached_ok = true
-      else
-        gz = ""
+  def request_header_fingerprint(ctx : Mountain::Context) : String
+    h = ctx.request.headers
+    out = ""
+    i = 0
+    while i < h.length
+      low = h.name_at(i).downcase
+      skip = low == "accept-encoding" || low == "connection" || low == "keep-alive" || low == "content-length" || low == "transfer-encoding"
+      unless skip
+        out = out + Mountain::PageCacheEntry.field(low) + Mountain::PageCacheEntry.field(h.value_at(i)) + ";"
       end
+      i = i + 1
     end
-    if accept_gzip && cached_ok
-      ctx.response.body = gz
-      ctx.header("Content-Encoding", "gzip")
-      ctx.header("Vary", "Accept-Encoding")
-    end
+    out
   end
 
-  def call(ctx : Mountain::Context, nxt : Proc(Void))
-    if ctx.effective_method != "GET" || !ctx.format_known || !cacheable_path(ctx.path)
-      nxt.call
-      return
-    end
-    accept_gzip = wants_gzip(ctx)
-    if ctx.query.length != 0
-      compress_dynamic(ctx, nxt, accept_gzip)
-      return
-    end
+  def cache_base_key(ctx : Mountain::Context) : String
     host = ctx.request.header("host")
-    base = @prefix + "pc|" + ctx.locale + "|" + host + "|" + ctx.format.symbol.to_s + "|" + ctx.path
-    bkey = "b|" + base
-    ckey = "c|" + base
-    gkey = "g|" + base
-    body = Std::Cache.get(bkey)
-    if body.length > 0
-      ct = Std::Cache.get(ckey)
-      ct = "text/html; charset=utf-8" if ct == ""
-      gz = Std::Cache.get(gkey)
-      fast_store(ctx, body, ct, gz)
-      ctx.response.status = 200
-      ctx.response.content_type = ct
-      if accept_gzip
-        if gz.length > 0
-          ctx.response.body = gz
-          ctx.header("Content-Encoding", "gzip")
-          ctx.header("Vary", "Accept-Encoding")
-        else
-          ctx.response.body = body
-        end
-      else
-        ctx.response.body = body
-      end
-      return
-    end
-    nxt.call
-    if ctx.response.status == 200 && ctx.response.body.length > 0
-      ct = ctx.response.content_type
-      if ct != ""
-        render_body = ctx.response.body
-        Std::Cache.set(bkey, render_body)
-        Std::Cache.set(ckey, ct)
-        gz = ""
-        if compressible_type(ct) && render_body.length >= 256
-          gz = Std::Compression.gzip(render_body)
-          if gz.length > 0
-            Std::Cache.set(gkey, gz)
-            ctx.header("Vary", "Accept-Encoding")
-            if accept_gzip
-              ctx.response.body = gz
-              ctx.header("Content-Encoding", "gzip")
+    fp = Mountain::PageCacheEntry.field(@prefix)
+    fl = Mountain::PageCacheEntry.field(ctx.locale)
+    fh = Mountain::PageCacheEntry.field(host)
+    ff = Mountain::PageCacheEntry.field(ctx.format.symbol.to_s)
+    fpath = Mountain::PageCacheEntry.field(ctx.path)
+    fheaders = Mountain::PageCacheEntry.field(request_header_fingerprint(ctx))
+    raw = fp + fl + fh + ff + fpath + fheaders
+    @prefix + "pc2|" + Std::Crypto.sha256_hex(raw)
+  end
+
+  # Parses response `Vary` tokens. Returns `!` when the response must not be
+  # cached, otherwise a canonical comma-separated list (excluding
+  # `accept-encoding`, which is handled by the stored gzip variant).
+  def response_vary_tokens(ctx : Mountain::Context) : String
+    h = ctx.response.headers_obj
+    values = h.all("vary")
+    out = ""
+    vi = 0
+    while vi < values.length
+      val = values[vi]
+      rest = val
+      guard = 0
+      limit = val.length + 1
+      while rest != "" && guard < limit
+        comma = rest.index_of(",")
+        tok = rest
+        tok = rest.substring(0, comma) if comma >= 0
+        tok = tok.strip.downcase
+        if tok != ""
+          if tok == "*" || tok == "cookie" || tok == "authorization"
+            return "!"
+          end
+          if tok != "accept-encoding"
+            unless ("," + out + ",").contains("," + tok + ",")
+              out = out + "," unless out == ""
+              out = out + tok
             end
           end
         end
-        fast_store(ctx, render_body, ct, gz)
+        break if comma < 0
+
+        rest = rest.substring(comma + 1, rest.length - comma - 1)
+        guard = guard + 1
+      end
+      vi = vi + 1
+    end
+    out
+  end
+
+  def response_cacheable?(ctx : Mountain::Context, vary : String) : Bool
+    return false if vary == "!"
+    return false if ctx.response.status != 200
+    body = ctx.response.body
+    return false if body.length == 0
+    return false if ctx.response.content_type == ""
+    h = ctx.response.headers_obj
+    i = 0
+    while i < h.length
+      name = h.name_at(i).downcase
+      val = h.value_at(i)
+      return false if name == "set-cookie"
+      if name == "cache-control"
+        low = val.downcase
+        return false if low.contains("no-store") || low.contains("private") || low.contains("no-cache")
+      end
+      i = i + 1
+    end
+    nonce = ctx.attr("csp_nonce")
+    if nonce != "" && body.contains(nonce)
+      return false
+    end
+    true
+  end
+
+  def capture_headers(ctx : Mountain::Context) : String
+    h = ctx.response.headers_obj
+    out = ""
+    i = 0
+    while i < h.length
+      name = h.name_at(i)
+      low = name.downcase
+      val = h.value_at(i)
+      skip = low == "set-cookie" || low == "content-length" || low == "content-encoding" || low == "transfer-encoding" || low == "connection"
+      unless skip
+        out = out + name + ": " + val + "\r\n"
+      end
+      i = i + 1
+    end
+    out
+  end
+
+  def restore_headers(ctx : Mountain::Context, raw : String)
+    return if raw == ""
+    cached = Std::Http::Headers.parse(raw)
+    existing = ctx.response.headers_obj
+    restored = ","
+    i = 0
+    while i < cached.length
+      name = cached.name_at(i)
+      low = name.downcase
+      unless existing.has?(name) || restored.contains("," + low + ",")
+        restored = restored + low + ","
+        vals = cached.all(name)
+        j = 0
+        while j < vals.length
+          ctx.header(name, vals[j])
+          j = j + 1
+        end
+      end
+      i = i + 1
+    end
+  end
+
+  def vary_digest(ctx : Mountain::Context, names : String) : String
+    raw = ""
+    rest = names
+    guard = 0
+    limit = names.length + 1
+    while rest != "" && guard < limit
+      comma = rest.index_of(",")
+      name = rest
+      name = rest.substring(0, comma) if comma >= 0
+      name = name.strip.downcase
+      if name != ""
+        raw = raw + Mountain::PageCacheEntry.field(name) + Mountain::PageCacheEntry.field(ctx.request_header(name))
+      end
+      break if comma < 0
+
+      rest = rest.substring(comma + 1, rest.length - comma - 1)
+      guard = guard + 1
+    end
+    Std::Crypto.sha256_hex(raw)
+  end
+
+  def ensure_vary_accept_encoding(ctx : Mountain::Context)
+    current = ctx.get_header("Vary")
+    if current == ""
+      ctx.set_header("Vary", "Accept-Encoding")
+    elsif !current.downcase.contains("accept-encoding")
+      ctx.set_header("Vary", current + ", Accept-Encoding")
+    end
+  end
+
+  # Headers replayed by the runtime fast-cache path. Transport/framing headers
+  # are regenerated by the C layer; Vary: Accept-Encoding is emitted there too.
+  def fast_response_headers(ctx : Mountain::Context) : String
+    h = ctx.response.headers_obj
+    out = ""
+    i = 0
+    while i < h.length
+      name = h.name_at(i)
+      low = name.downcase
+      val = h.value_at(i)
+      skip = low == "content-length" || low == "content-encoding" || low == "transfer-encoding" || low == "connection" || low == "vary" || low == "set-cookie"
+      unless skip
+        out = out + name + ": " + val + "\r\n"
+      end
+      i = i + 1
+    end
+    out
+  end
+
+  def fast_headers_vary_ok?(ctx : Mountain::Context) : Bool
+    h = ctx.response.headers_obj
+    values = h.all("vary")
+    vi = 0
+    while vi < values.length
+      rest = values[vi]
+      guard = 0
+      limit = rest.length + 1
+      while rest != "" && guard < limit
+        comma = rest.index_of(",")
+        tok = rest
+        tok = rest.substring(0, comma) if comma >= 0
+        tok = tok.strip.downcase
+        return false if tok != "" && tok != "accept-encoding"
+
+        break if comma < 0
+
+        rest = rest.substring(comma + 1, rest.length - comma - 1)
+        guard = guard + 1
+      end
+      vi = vi + 1
+    end
+    true
+  end
+
+  # True when every request header is either covered by the runtime fast-cache
+  # signature or non-varying HTTP transport metadata. Any custom header could
+  # affect the response without being part of the fast-cache key.
+  def fast_request_headers_safe?(ctx : Mountain::Context) : Bool
+    h = ctx.request.headers
+    i = 0
+    while i < h.length
+      low = h.name_at(i).downcase
+      ok = low == "host" || low == "accept" || low == "accept-language" || low == "accept-encoding" || low == "connection" || low == "user-agent"
+      return false unless ok
+
+      i = i + 1
+    end
+    true
+  end
+
+  # Mirrors a cache entry under the raw request signature so the HTTP worker
+  # can serve later matching requests without spawning a request process.
+  # Only anonymous, header-neutral responses are mirrored because the fast
+  # path cannot replay application headers or Vary metadata.
+  def fast_store(ctx : Mountain::Context, body : String, ct : String, gz : String)
+    return if body == "" || ct == ""
+    return if ctx.has_request_header?("authorization") || ctx.has_request_header?("cookie")
+    return if ctx.has_request_header?("range")
+    return unless fast_request_headers_safe?(ctx)
+    cc = ctx.request_header("cache-control").downcase
+    return if cc.contains("no-store") || cc.contains("no-cache")
+    pragma = ctx.request_header("pragma").downcase
+    return if pragma.contains("no-cache")
+    return if ctx.response.status != 200
+    return unless fast_headers_vary_ok?(ctx)
+
+    sig = Std::Http.fast_cache_key(ctx.http)
+    return if sig == ""
+    return if @prefix.length > 512
+
+    base = "fp|" + @prefix + "|" + sig
+    Std::Cache.set(base + "|g", gz)
+    Std::Cache.set(base + "|h", fast_response_headers(ctx))
+    Std::Cache.set(base + "|c", ct)
+    Std::Cache.set(base + "|b", body)
+  end
+
+  # Called by the application after all middleware has finished so fast-cache
+  # eligibility is judged against the complete response headers.
+  def finish_fast_cache(ctx : Mountain::Context)
+    body = ctx.attr("mountain.page_cache.fast_body")
+    return if body == ""
+    ct = ctx.attr("mountain.page_cache.fast_ct")
+    gz = ctx.attr("mountain.page_cache.fast_gz")
+    ctx.set_attr("mountain.page_cache.fast_body", "")
+    ctx.set_attr("mountain.page_cache.fast_ct", "")
+    ctx.set_attr("mountain.page_cache.fast_gz", "")
+    return if ct == ""
+    return if ctx.response.status != 200
+    current = ctx.response.body
+    if current != body
+      enc = ctx.get_header("Content-Encoding").downcase
+      return unless enc.contains("gzip")
+      return unless gz != ""
+    end
+    fast_store(ctx, body, ct, gz)
+  end
+
+  def call(ctx : Mountain::Context, nxt : Proc(Void))
+    unless request_cacheable?(ctx)
+      nxt.call
+      return
+    end
+
+    accept_gzip = wants_gzip(ctx)
+    base = cache_base_key(ctx)
+    meta_key = "pm|" + base
+    vary_names = Std::Cache.get(meta_key)
+    entry_key = base
+    if vary_names != ""
+      entry_key = base + "|" + vary_digest(ctx, vary_names)
+    end
+    cached = Mountain::PageCacheEntry.decode(Std::Cache.get(entry_key))
+    if cached.valid
+      ctx.response.status = 200
+      ctx.response.content_type = cached.content_type
+      restore_headers(ctx, cached.headers)
+      if cached.gzip != ""
+        ensure_vary_accept_encoding(ctx)
+        if accept_gzip
+          ctx.response.body = cached.gzip
+          ctx.set_header("Content-Encoding", "gzip")
+        else
+          ctx.response.body = cached.body
+        end
+      else
+        ctx.response.body = cached.body
+      end
+      return
+    end
+
+    nxt.call
+    vary = response_vary_tokens(ctx)
+    unless response_cacheable?(ctx, vary)
+      return
+    end
+
+    body = ctx.response.body
+    ct = ctx.response.content_type
+    headers = capture_headers(ctx)
+    gz = ""
+    if compressible_type(ct) && body.length >= 256
+      candidate = Std::Compression.gzip(body)
+      if candidate.length > 0 && candidate.length < body.length
+        gz = candidate
+      end
+    end
+
+    record = Mountain::PageCacheEntry.encode(ct, headers, gz, body)
+    if vary == ""
+      Std::Cache.set(meta_key, "")
+      Std::Cache.set(base, record)
+    else
+      std_key = base + "|" + vary_digest(ctx, vary)
+      Std::Cache.set(meta_key, vary)
+      Std::Cache.set(std_key, record)
+    end
+
+    ctx.set_attr("mountain.page_cache.fast_body", body)
+    ctx.set_attr("mountain.page_cache.fast_ct", ct)
+    ctx.set_attr("mountain.page_cache.fast_gz", gz)
+
+    if gz != ""
+      ensure_vary_accept_encoding(ctx)
+      if accept_gzip
+        ctx.response.body = gz
+        ctx.set_header("Content-Encoding", "gzip")
       end
     end
   end
