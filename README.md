@@ -186,6 +186,10 @@ end
 ```
 
 ```sh
+bin/mountain build
+bin/mountain build --release
+bin/mountain server
+bin/mountain server --port 3000
 bin/mountain db:migrate
 bin/mountain credentials:edit -e development
 bin/mountain credentials:show -e development
@@ -195,6 +199,11 @@ bin/mountain generate controller Admin/Posts index show
 bin/mountain generate scaffold Product name:string price:float
 bin/mountain rake list
 ```
+
+`mountain build` uses the fast tinygen native backend. `--release` uses
+tinygen's C99 output with `cc -O2`. `mountain server` watches `src/`, `db/`,
+and `config/` for `.stone`/YAML changes, rebuilds with tinygen, and restarts
+the app.
 
 Credentials use Rails layout: `config/credentials/<env>.key` (or
 `config/master.key`), `config/credentials/<env>.yml.enc`, and
