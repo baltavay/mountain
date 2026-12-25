@@ -20,7 +20,38 @@ module Mountain::CLI
   end
 
   def self.help : String
-    "Usage: mountain <command> [args]\n\nCommands:\n  db:migrate | db:rollback | db:seed | db:setup\n  db:schema:dump | db:schema:load | db:status\n  credentials:edit [-e ENV]\n  credentials:show [-e ENV]\n  credentials:get KEY [-e ENV]\n  generate migration|model|controller|scaffold ...\n  rake [task]\n"
+    out = "Usage: mountain <command> [args]\n\n"
+    out = out + "Database:\n"
+    out = out + "  db:migrate                    Run pending migrations\n"
+    out = out + "  db:prepare                    Alias for db:migrate\n"
+    out = out + "  db:rollback [STEPS]           Roll back migrations (default 1)\n"
+    out = out + "  db:seed                       Run db/seeds.stone\n"
+    out = out + "  db:setup                      Run migrations and seeds\n"
+    out = out + "  db:schema:dump                Dump database schema to db/schema.stone\n"
+    out = out + "  db:schema:load                Load db/schema.stone\n"
+    out = out + "  db:status                     Show current and pending migrations\n\n"
+    out = out + "Credentials:\n"
+    out = out + "  credentials:edit [-e ENV]     Create or edit encrypted YAML credentials\n"
+    out = out + "  credentials:show [-e ENV]     Print decrypted credentials (alias: credentials:content)\n"
+    out = out + "  credentials:get KEY [-e ENV]  Print one credential value\n"
+    out = out + "  Without -e: config/credentials.yml.enc + config/master.key\n"
+    out = out + "  With -e ENV: config/credentials/ENV.yml.enc + config/credentials/ENV.key\n"
+    out = out + "  Editor: $MOUNTAIN_EDITOR, $EDITOR, $VISUAL, or vi\n\n"
+    out = out + "Generators (generate or g):\n"
+    out = out + "  generate migration NAME [field:type ...]\n"
+    out = out + "  generate model NAME [field:type ...] [--no-timestamps] [--skip-migration]\n"
+    out = out + "  generate controller NAME [action ...]\n"
+    out = out + "  generate scaffold NAME [field:type ...] [--no-timestamps]  (alias: resource)\n"
+    out = out + "  Field types: string text integer bigint boolean float decimal datetime timestamp date time json jsonb binary references\n"
+    out = out + "  Example: mountain generate model Post title:string published:boolean user:references\n\n"
+    out = out + "Rake tasks:\n"
+    out = out + "  rake list | rake -T          List application tasks\n"
+    out = out + "  rake TASK [args]              Run an application task\n"
+    out = out + "  TASK [args]                   Run an application task directly\n\n"
+    out = out + "Options:\n"
+    out = out + "  -h, --help                    Show help\n"
+    out = out + "  -e, --environment ENV         Target environment (credentials; also --environment=ENV)\n"
+    out
   end
 
   def self.command?(argv : Array(String)) : Bool
