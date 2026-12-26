@@ -577,6 +577,20 @@ module ExpectParamsController
   end
 end
 
+module NestedParamsController
+  include Mountain::Controller
+
+  def show : String
+    user = params.require("user")
+    names = ""
+    user.groups("items_attributes").each do |row|
+      names = names + row.get("name") + ","
+    end
+    part = user.file("avatar")
+    names + "|" + part.filename + "|" + part.data
+  end
+end
+
 module StrongParamsController
   include Mountain::Controller
 
@@ -1034,6 +1048,9 @@ app.post("/strong-params") do |ctx|
 end
 app.post("/expect-params") do |ctx|
   ExpectParamsController.new(ctx).show
+end
+app.post("/nested-params") do |ctx|
+  NestedParamsController.new(ctx).show
 end
 app.get("/params/:id") do |ctx|
   ParamsEchoController.new(ctx).show

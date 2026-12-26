@@ -37,6 +37,43 @@ module Mountain::ParameterGroup
     raw_child(name) != 0
   end
 
+  # Returns the multipart file uploaded under `name`.
+  def file(name : String) : Std::Http::Upload
+    @params.file(full_key(name))
+  end
+
+  # Returns true when `name` has a non-empty multipart file upload.
+  def has_file?(name : String) : Bool
+    @params.has_file?(full_key(name))
+  end
+
+  # Returns nested parameter groups for an object/array attribute
+  # (e.g. `faqs_attributes`), preserving submitted key order.
+  def groups(name : String) : Array(Mountain::ParameterGroup)
+    out = Array(Mountain::ParameterGroup).new
+    child = raw_child(name)
+    return out if child == 0
+    if Std::Json.is_object(child)
+      i = 0
+      n = Std::Json.object_len(child)
+      while i < n
+        key = Std::Json.object_key(child, i)
+        value = Std::Json.object_value(child, i)
+        out.push(Mountain::ParameterGroup.new(@params, full_key(name) + "[" + key + "]", value))
+        i = i + 1
+      end
+    elsif Std::Json.is_array(child)
+      i = 0
+      n = Std::Json.array_len(child)
+      while i < n
+        value = Std::Json.array_get(child, i)
+        out.push(Mountain::ParameterGroup.new(@params, full_key(name) + "[" + Mountain::ORM.sql_int(i) + "]", value))
+        i = i + 1
+      end
+    end
+    out
+  end
+
   # Returns the string value of `name`, or `fallback`.
   def string(name : String, fallback : String = "") : String
     return get(name) if has?(name)

@@ -172,6 +172,11 @@ describe "mountain" do
     expect(r.output).to eq("email=ann@example.com|password=secret|id=42")
   end
 
+  it "reads nested groups and uploaded files from params" do
+    r = MountainSpecHelper.run("curl -s --max-time 5 -F 'user[items_attributes][0][name]=One' -F 'user[items_attributes][1][name]=Two' -F 'user[avatar]=@/etc/hostname;filename=a.txt' " + MountainSpecHelper.quote(state.base + "/nested-params"))
+    expect(r.output).to start_with("One,Two,|a.txt|")
+  end
+
   it "merges path, query, form, multipart and JSON params" do
     r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -H 'Content-Type: application/json' --data '{\"name\":\"Body\",\"user\":{\"name\":\"Bob\",\"age\":42},\"tags\":[\"a\",\"b\"]}' " + MountainSpecHelper.quote(state.base + "/params/7?q=query&name=Query"))
     expect(r.output).to eq("id=7|q=query|name=Body|user=Bob/42|nested=Bob/42|tags=a,b")
