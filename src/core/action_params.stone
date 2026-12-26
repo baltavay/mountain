@@ -50,6 +50,20 @@ module Mountain::ActionParams
     get(name)
   end
 
+  # Rails 8 style required scalar parameter (`params.expect(:email_address)`).
+  def expect(name : Symbol) : String
+    key = name.to_s
+    unless has?(key)
+      raise "Missing parameter '" + key + "'"
+    end
+    get(key)
+  end
+
+  # Symbol-indexed read (`params[:email_address]`).
+  def index_get(name : Symbol) : String
+    get(name.to_s)
+  end
+
   # Returns true when the parameter tree contains `name`.
   def has?(name : String) : Bool
     node(name) != 0

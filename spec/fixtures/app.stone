@@ -569,6 +569,14 @@ module AccountController
   end
 end
 
+module ExpectParamsController
+  include Mountain::Controller
+
+  def show : String
+    "email=" + params.expect(:email_address) + "|password=" + params.expect(:password) + "|id=" + params[:id]
+  end
+end
+
 module StrongParamsController
   include Mountain::Controller
 
@@ -1023,6 +1031,9 @@ end
 
 app.post("/strong-params") do |ctx|
   StrongParamsController.new(ctx).show
+end
+app.post("/expect-params") do |ctx|
+  ExpectParamsController.new(ctx).show
 end
 app.get("/params/:id") do |ctx|
   ParamsEchoController.new(ctx).show

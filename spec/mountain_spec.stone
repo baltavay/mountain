@@ -167,6 +167,11 @@ describe "mountain" do
     expect(r.output).to eq("Ann|42|admin")
   end
 
+  it "reads required scalar parameters with expect" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'email_address=ann%40example.com&password=secret&id=42' " + MountainSpecHelper.quote(state.base + "/expect-params"))
+    expect(r.output).to eq("email=ann@example.com|password=secret|id=42")
+  end
+
   it "merges path, query, form, multipart and JSON params" do
     r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -H 'Content-Type: application/json' --data '{\"name\":\"Body\",\"user\":{\"name\":\"Bob\",\"age\":42},\"tags\":[\"a\",\"b\"]}' " + MountainSpecHelper.quote(state.base + "/params/7?q=query&name=Query"))
     expect(r.output).to eq("id=7|q=query|name=Body|user=Bob/42|nested=Bob/42|tags=a,b")

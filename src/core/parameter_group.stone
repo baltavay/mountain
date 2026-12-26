@@ -27,6 +27,11 @@ module Mountain::ParameterGroup
     Mountain::Params.json_string(v)
   end
 
+  # Symbol-indexed read (`params[:user][:name]`).
+  def index_get(name : Symbol) : String
+    get(name.to_s)
+  end
+
   # Returns true when the group contains `name`.
   def has?(name : String) : Bool
     raw_child(name) != 0
@@ -37,6 +42,15 @@ module Mountain::ParameterGroup
     return get(name) if has?(name)
 
     fallback
+  end
+
+  # Rails 8 style required scalar parameter inside a nested group.
+  def expect(name : Symbol) : String
+    key = name.to_s
+    unless has?(key)
+      raise "Missing parameter '" + full_key(key) + "'"
+    end
+    get(key)
   end
 
   # Returns the integer value of `name`, or `fallback`.
