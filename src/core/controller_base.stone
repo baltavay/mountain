@@ -383,10 +383,10 @@ module Mountain::ControllerBase
     ""
   end
 
-  # Responds with a status and an empty body.
-  def head(status : Int = 200) : String
+  # Responds with a symbolic Rails-style status and an empty body.
+  def head(status : Symbol = :ok) : String
     @ctx.set_attr("mountain.responded", "1")
-    @ctx.response.status = status
+    @ctx.response.status = Mountain::Status.code(status)
     @ctx.response.body = ""
     ""
   end

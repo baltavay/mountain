@@ -545,7 +545,7 @@ module WidgetsResourceController
   end
 
   def edit
-    head(204)
+    head :no_content
   end
 
   def update
@@ -553,7 +553,7 @@ module WidgetsResourceController
   end
 
   def destroy
-    head(204)
+    head :no_content
   end
 end
 
