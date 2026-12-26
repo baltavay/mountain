@@ -109,7 +109,8 @@ module Mountain::Record
   end
 
   def update_attributes(attrs : Hash(String, String)) : Bool
-    update(attrs)
+    assign_attributes(attrs)
+    save()
   end
 
   def assign_attributes(attrs : Hash(String, String)) : Void

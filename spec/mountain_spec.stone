@@ -524,6 +524,8 @@ describe "mountain" do
     expect(r.output).to eq("<p>Route admin articles</p>")
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-match"))
     expect(r.output).to eq("<p>Route about</p>")
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/route-helpers"))
+    expect(r.output).to eq("/route-articles|/route-articles/7|/route_admin/articles")
   end
 
   it "runs registered migrations and seeds" do
@@ -652,7 +654,7 @@ describe "mountain" do
 
   it "provides Active Record style ORM models" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/orm"))
-    expect(r.output).to eq("saved=true|id=true|ts=true|email=a@b.com|updated=true|name=Anna|invalid=true|errors=2|assoc=true|account=true|table=orm_thing_defaults|count=1|exists=true|destroyed=true|gone=true|alias=true|virtual=true")
+    expect(r.output).to eq("saved=true|id=true|ts=true|email=a@b.com|updated=true|name=Anna|invalid=true|errors=2|assoc=true|account=true|table=orm_thing_defaults|count=2|exists=true|destroyed=true|gone=true|alias=true|virtual=true|foc=true")
   end
 
   it "supports ORM scopes, chaining, and association options" do

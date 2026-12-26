@@ -99,6 +99,10 @@ module RoutePagesController
 
   def about
   end
+
+  def paths : String
+    route_articles_path + "|" + route_article_path("7") + "|" + route_admin_articles_path
+  end
 end
 
 module RoutePagesHomeView
@@ -1033,6 +1037,7 @@ app.routes.draw do
     resources :articles, only: :index
   end
   match "/route-match", to: "route_pages#about", via: [:get, :post]
+  get "/route-helpers", to: "route_pages#paths"
 end
 
 filtered = app.scope("/filtered")
@@ -1503,6 +1508,9 @@ app.get("/orm") do |ctx|
     assoc_ok = c.post.title == "Hello" && p.author.name == "Anna" && p.comments.length == 1 && p.first_comment.body == "Hi" && OrmUser.find(uid).posts.length == 1
     acc = OrmAccount.build({"email_address" => "x@example.com", "password" => "secret", "password_confirmation" => "secret"})
     acc_ok = acc.save() && acc.authenticate("secret") && !acc.authenticate("nope")
+    f1 = OrmUser.find_or_create_by({"email" => "find@example.com", "name" => "Find"})
+    f2 = OrmUser.find_or_create_by({"email" => "find@example.com", "name" => "Find"})
+    foc_ok = f1.id > 0 && f1.id == f2.id && OrmUser.where("email = 'find@example.com'").count() == 1
     default_table = OrmThingDefault.table_name()
     count = OrmUser.count()
     exists_before = OrmUser.exists?(uid)
@@ -1510,7 +1518,7 @@ app.get("/orm") do |ctx|
     exists_after = OrmUser.exists?(uid)
     alias_ok = after_update.nick == "N" && after_update.attributes.has?("nickname")
     virtual_ok = !after_update.attributes.has?("scratch")
-    ctx.text("saved=#{saved}|id=#{uid > 0}|ts=#{ts}|email=#{normalized}|updated=#{updated}|name=#{after_update.name}|invalid=#{!invalid_ok}|errors=#{error_count}|assoc=#{assoc_ok}|account=#{acc_ok}|table=#{default_table}|count=#{count}|exists=#{exists_before}|destroyed=#{destroyed}|gone=#{!exists_after}|alias=#{alias_ok}|virtual=#{virtual_ok}")
+    ctx.text("saved=#{saved}|id=#{uid > 0}|ts=#{ts}|email=#{normalized}|updated=#{updated}|name=#{after_update.name}|invalid=#{!invalid_ok}|errors=#{error_count}|assoc=#{assoc_ok}|account=#{acc_ok}|table=#{default_table}|count=#{count}|exists=#{exists_before}|destroyed=#{destroyed}|gone=#{!exists_after}|alias=#{alias_ok}|virtual=#{virtual_ok}|foc=#{foc_ok}")
   else
     ctx.text("db-error")
   end

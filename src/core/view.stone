@@ -9,6 +9,7 @@ require "../helpers/html_dsl"
 module Mountain::View
   include Mountain::ContextAccessor
   include Mountain::HTML::DSL
+  include Mountain::Routes::Helpers
 
   # Escapes HTML text.
   def h(s : String) : String
