@@ -1,0 +1,44 @@
+# Rails-style Turbo Stream markup helpers.
+# Example:
+#   Mountain::TurboStream.replace("articles-table", table_html)
+module Mountain::TurboStream
+  # Wraps `content` in `<turbo-stream action="…" target="…"><template>…`.
+  def self.stream(action : String, target : String, content : String) : String
+    Mountain::HTML.render do |h|
+      attrs = (Mountain::HTML.tag_attr("action", action) + Mountain::HTML.tag_attr("target", target)).strip
+      h.tag("turbo-stream", attrs: attrs) do
+        h.tag("template") do
+          h.raw(content)
+        end
+      end
+    end
+  end
+
+  def self.replace(target : String, content : String) : String
+    Mountain::TurboStream.stream("replace", target, content)
+  end
+
+  def self.update(target : String, content : String) : String
+    Mountain::TurboStream.stream("update", target, content)
+  end
+
+  def self.append(target : String, content : String) : String
+    Mountain::TurboStream.stream("append", target, content)
+  end
+
+  def self.prepend(target : String, content : String) : String
+    Mountain::TurboStream.stream("prepend", target, content)
+  end
+
+  def self.remove(target : String) : String
+    Mountain::TurboStream.stream("remove", target, "")
+  end
+
+  def self.before(target : String, content : String) : String
+    Mountain::TurboStream.stream("before", target, content)
+  end
+
+  def self.after(target : String, content : String) : String
+    Mountain::TurboStream.stream("after", target, content)
+  end
+end

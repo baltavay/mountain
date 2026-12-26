@@ -1,0 +1,20 @@
+# Built-in Turbo Stream response format.
+module Mountain::Formats::TurboStream
+  include Mountain::Format
+
+  def symbol : Symbol
+    :turbo_stream
+  end
+
+  def name : String
+    "turbo_stream"
+  end
+
+  def content_type : String
+    "text/vnd.turbo-stream.html; charset=utf-8"
+  end
+
+  def extension : String
+    "turbo_stream"
+  end
+end

@@ -14,6 +14,7 @@ module Mountain::FormatRegistry
     @formats.push(Mountain::Formats::XML.new)
     @formats.push(Mountain::Formats::CSV.new)
     @formats.push(Mountain::Formats::JS.new)
+    @formats.push(Mountain::Formats::TurboStream.new)
   end
 
   # Registers a format, replacing an existing format with the same symbol.

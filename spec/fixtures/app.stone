@@ -931,6 +931,9 @@ module FormatsController
       fmt.on(:pdf) do
         "%PDF-" + name
       end
+      fmt.on(:turbo_stream) do
+        Mountain::TurboStream.replace("articles-table", "<p>" + name + "</p>")
+      end
     end
   end
 
