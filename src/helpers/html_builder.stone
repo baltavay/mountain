@@ -36,22 +36,31 @@ module Mountain::HTML::Builder
   end
 
   # Renders the block into one versioned fragment and reuses it across
-  # requests until the version changes or `Mountain::FragmentCache.clear`.
+  # requests until the version changes or a dependency tag is invalidated.
   def cache(key : String, version : String = "") : String
     full = Mountain::FragmentCache.key(key, version)
     cached = Std::Cache.get(full)
     if cached != ""
+      Mountain::Cache.include_tags(Std::Cache.get(full + "|tags"))
       Std::Buf.append(@buf, cached)
       return ""
     end
 
+    standalone = !Mountain::Cache.active?
+    Mountain::Cache.begin_collection() if standalone
     previous = @buf
     @buf = Std::Buf.new
     Std::Buf.reserve(@buf, 4096)
     yield
     rendered = Std::Buf.to_string(@buf)
     @buf = previous
-    Std::Cache.set(full, rendered) if rendered != ""
+    tags = Mountain::Cache.current_tags
+    Mountain::Cache.end_collection() if standalone
+    if rendered != ""
+      Std::Cache.set(full, rendered)
+      Std::Cache.set(full + "|tags", tags)
+      Mountain::Cache.bind(tags, full)
+    end
     Std::Buf.append(@buf, rendered)
     ""
   end

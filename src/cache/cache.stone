@@ -1,0 +1,388 @@
+# Tagged in-process cache invalidation, request dependency tracking and SQL helpers.
+module Mountain::Cache
+
+  def self.tag_index_prefix : String
+    "mcache|tag|"
+  end
+
+  def self.tags_process_key : String
+    "mountain.cache.tags"
+  end
+
+  def self.active_process_key : String
+    "mountain.cache.active"
+  end
+
+  def self.tags_string : String
+    value = Std::Process.get(Mountain::Cache.tags_process_key)
+    if value.some?
+      return value.value
+    end
+    ""
+  end
+
+  def self.active? : Bool
+    value = Std::Process.get(Mountain::Cache.active_process_key)
+    value.some? && value.value == "1"
+  end
+
+  # Starts collecting dependency tags for the current request/fragment.
+  def self.begin_collection
+    Std::Process.put(Mountain::Cache.active_process_key, "1")
+    Std::Process.put(Mountain::Cache.tags_process_key, "")
+  end
+
+  # Stops collecting and returns the comma-separated dependency tags.
+  def self.end_collection : String
+    tags = Mountain::Cache.tags_string
+    Std::Process.erase(Mountain::Cache.active_process_key)
+    Std::Process.erase(Mountain::Cache.tags_process_key)
+    tags
+  end
+
+  # Adds a dependency tag to the active collection.
+  def self.tag(name : String)
+    name = name.strip.downcase
+    return if name == "" || !Mountain::Cache.active?
+    current = Mountain::Cache.tags_string
+    if current != "" && ("," + current + ",").contains("," + name + ",")
+      return
+    end
+    if current == ""
+      Std::Process.put(Mountain::Cache.tags_process_key, name)
+    else
+      Std::Process.put(Mountain::Cache.tags_process_key, current + "," + name)
+    end
+  end
+
+  # Merges a comma-separated tag list into the active collection.
+  def self.include_tags(raw : String)
+    return if raw == "" || !Mountain::Cache.active?
+    rest = raw
+    piece = ""
+    while rest != ""
+      comma = rest.index_of(",")
+      if comma >= 0
+        piece = rest.substring(0, comma)
+        rest = rest.substring(comma + 1, rest.length - comma - 1)
+      else
+        piece = rest
+        rest = ""
+      end
+      Mountain::Cache.tag(piece)
+    end
+  end
+
+  def self.current_tags : String
+    Mountain::Cache.tags_string
+  end
+
+  def self.index_key(tag : String) : String
+    Mountain::Cache.tag_index_prefix + tag
+  end
+
+  def self.index_contains(raw : String, key : String) : Bool
+    rest = raw
+    while rest != ""
+      nl = rest.index_of("\n")
+      line = rest
+      next_rest = ""
+      if nl >= 0
+        line = rest.substring(0, nl)
+        next_rest = rest.substring(nl + 1, rest.length - nl - 1)
+      end
+      return true if line == key
+      rest = next_rest
+    end
+    false
+  end
+
+  def self.index_add(tag : String, key : String)
+    return if tag == "" || key == ""
+    idx = Mountain::Cache.index_key(tag)
+    raw = Std::Cache.get(idx)
+    return if Mountain::Cache.index_contains(raw, key)
+    Std::Cache.set(idx, raw + key + "\n")
+  end
+
+  # Associates a cache key (or key prefix) with comma-separated tags.
+  def self.bind(raw_tags : String, key : String)
+    return if raw_tags == "" || key == ""
+    rest = raw_tags
+    tag = ""
+    while rest != ""
+      comma = rest.index_of(",")
+      if comma >= 0
+        tag = rest.substring(0, comma)
+        rest = rest.substring(comma + 1, rest.length - comma - 1)
+      else
+        tag = rest
+        rest = ""
+      end
+      tag = tag.strip.downcase
+      Mountain::Cache.index_add(tag, key) if tag != ""
+    end
+  end
+
+  def self.bind_list(tags : Array(String), key : String)
+    i = 0
+    while i < tags.length
+      tag = tags[i].strip.downcase
+      Mountain::Cache.index_add(tag, key) if tag != ""
+      i = i + 1
+    end
+  end
+
+  # Invalidates every cached entry associated with a tag.
+  def self.invalidate(tag : String)
+    tag = tag.strip.downcase
+    return if tag == ""
+    idx = Mountain::Cache.index_key(tag)
+    raw = Std::Cache.get(idx)
+    rest = raw
+    key = ""
+    while rest != ""
+      nl = rest.index_of("\n")
+      if nl >= 0
+        key = rest.substring(0, nl)
+        rest = rest.substring(nl + 1, rest.length - nl - 1)
+      else
+        key = rest
+        rest = ""
+      end
+      key = key.strip
+      Std::Cache.clear_prefix(key) if key != ""
+    end
+    Std::Cache.clear_prefix(idx)
+  end
+
+  def self.invalidate_table(table : String)
+    Mountain::Cache.invalidate(table)
+  end
+
+  # Fetches `key`, filling it with the block result on a miss.
+  # `tags` associates the entry with dependency tags for later invalidation.
+  def self.fetch(key : String, tags : Array(String) = []) : String
+    cached = Std::Cache.get(key)
+    return cached if cached != ""
+    value = yield
+    if value != ""
+      Std::Cache.set(key, value)
+      Mountain::Cache.bind_list(tags, key)
+    end
+    value
+  end
+
+  def self.valid_table_token(token : String) : Bool
+    return false if token == ""
+    c0 = token.byte_at(0)
+    return false unless (c0 >= 97 && c0 <= 122) || c0 == 95
+    i = 1
+    while i < token.length
+      c = token.byte_at(i)
+      ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+      return false unless ok
+      i = i + 1
+    end
+    true
+  end
+
+  # Tokenizes SQL, skipping string literals and comments. Tokens are lowercase.
+  def self.sql_tokens(sql : String) : Array(String)
+    out : Array(String) = []
+    i = 0
+    n = sql.length
+    while i < n
+      c = sql.byte_at(i)
+      if c == 32 || c == 9 || c == 10 || c == 13
+        i = i + 1
+      elsif c == 45 && i + 1 < n && sql.byte_at(i + 1) == 45
+        i = i + 2
+        while i < n && sql.byte_at(i) != 10
+          i = i + 1
+        end
+      elsif c == 47 && i + 1 < n && sql.byte_at(i + 1) == 42
+        i = i + 2
+        while i + 1 < n && !(sql.byte_at(i) == 42 && sql.byte_at(i + 1) == 47)
+          i = i + 1
+        end
+        i = i + 2 if i + 1 < n
+      elsif c == 39
+        i = i + 1
+        while i < n
+          ch = sql.byte_at(i)
+          if ch == 39
+            if i + 1 < n && sql.byte_at(i + 1) == 39
+              i = i + 2
+            else
+              i = i + 1
+              break
+            end
+          else
+            i = i + 1
+          end
+        end
+      elsif c == 34 || c == 96
+        quote = c
+        i = i + 1
+        start = i
+        buf = ""
+        while i < n
+          ch = sql.byte_at(i)
+          if ch == quote
+            if i + 1 < n && sql.byte_at(i + 1) == quote
+              buf = buf + sql.substring(start, i - start) + sql.substring(i, 1)
+              i = i + 2
+              start = i
+            else
+              buf = buf + sql.substring(start, i - start)
+              i = i + 1
+              break
+            end
+          else
+            i = i + 1
+          end
+        end
+        out.push(buf.downcase) if buf != ""
+      elsif c == 91
+        i = i + 1
+        start = i
+        while i < n && sql.byte_at(i) != 93
+          i = i + 1
+        end
+        token = sql.substring(start, i - start).downcase
+        out.push(token) if token != ""
+        i = i + 1 if i < n
+      elsif c == 40 || c == 41 || c == 44 || c == 46 || c == 59
+        out.push(sql.substring(i, 1))
+        i = i + 1
+      elsif (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+        start = i
+        while i < n
+          ch = sql.byte_at(i)
+          if (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
+            i = i + 1
+          else
+            break
+          end
+        end
+        out.push(sql.substring(start, i - start).downcase)
+      else
+        i = i + 1
+      end
+    end
+    out
+  end
+
+  def self.track_tokens(tokens : Array(String))
+    return if tokens.length == 0
+    first = tokens[0]
+    return unless first == "select" || first == "with" || first == "pragma"
+
+    i = 0
+    while i < tokens.length
+      tok = tokens[i]
+      if tok == "from" || tok == "join"
+        j = i + 1
+        if j < tokens.length
+          cand = tokens[j]
+          if Mountain::Cache.valid_table_token(cand)
+            if j + 2 < tokens.length && tokens[j + 1] == "." && Mountain::Cache.valid_table_token(tokens[j + 2])
+              Mountain::Cache.tag(tokens[j + 2])
+            else
+              Mountain::Cache.tag(cand)
+            end
+            if tok == "from"
+              k = j + 1
+              if k + 2 < tokens.length && tokens[k] == "." && Mountain::Cache.valid_table_token(tokens[k + 1])
+                k = k + 2
+              end
+              while k < tokens.length
+                t2 = tokens[k]
+                if t2 == ","
+                  k = k + 1
+                  if k < tokens.length && Mountain::Cache.valid_table_token(tokens[k])
+                    Mountain::Cache.tag(tokens[k])
+                  end
+                elsif t2 == "select" || t2 == "where" || t2 == "group" || t2 == "order" || t2 == "limit" || t2 == "having" || t2 == "union" || t2 == "join" || t2 == "left" || t2 == "right" || t2 == "inner" || t2 == "outer" || t2 == "cross" || t2 == "on" || t2 == "using" || t2 == ")" || t2 == ";"
+                  break
+                end
+                k = k + 1
+              end
+            end
+          end
+        end
+      end
+      i = i + 1
+    end
+  end
+
+  # Records table dependencies for SELECT statements during a cached render.
+  def self.track_sql(sql : String)
+    return unless Mountain::Cache.active?
+    tokens = Mountain::Cache.sql_tokens(sql)
+    stmt : Array(String) = []
+    i = 0
+    while i < tokens.length
+      tok = tokens[i]
+      if tok == ";"
+        Mountain::Cache.track_tokens(stmt) if stmt.length > 0
+        stmt = Array(String).new
+      else
+        stmt.push(tok)
+      end
+      i = i + 1
+    end
+    Mountain::Cache.track_tokens(stmt) if stmt.length > 0
+  end
+
+  def self.invalidate_tokens(tokens : Array(String))
+    return if tokens.length == 0
+    first = tokens[0]
+    table = ""
+    if first == "insert" || first == "replace"
+      i = 0
+      while i < tokens.length
+        if tokens[i] == "into" && i + 1 < tokens.length
+          table = tokens[i + 1]
+          break
+        end
+        i = i + 1
+      end
+    elsif first == "update"
+      i = 1
+      if i + 1 < tokens.length && tokens[i] == "or"
+        i = i + 2
+      end
+      table = tokens[i] if i < tokens.length
+    elsif first == "delete"
+      i = 0
+      while i < tokens.length
+        if tokens[i] == "from" && i + 1 < tokens.length
+          table = tokens[i + 1]
+          break
+        end
+        i = i + 1
+      end
+    end
+    Mountain::Cache.invalidate_table(table) if Mountain::Cache.valid_table_token(table)
+  end
+
+  # Invalidates tags for every write statement in `sql`.
+  def self.after_write_sql(sql : String)
+    tokens = Mountain::Cache.sql_tokens(sql)
+    stmt : Array(String) = []
+    i = 0
+    while i < tokens.length
+      tok = tokens[i]
+      if tok == ";"
+        Mountain::Cache.invalidate_tokens(stmt) if stmt.length > 0
+        stmt = Array(String).new
+      else
+        stmt.push(tok)
+      end
+      i = i + 1
+    end
+    Mountain::Cache.invalidate_tokens(stmt) if stmt.length > 0
+  end
+end

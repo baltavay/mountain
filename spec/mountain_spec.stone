@@ -24,6 +24,8 @@ describe "mountain" do
     sql = sql + "create table orm_taggings (id integer primary key, taggable_type text, taggable_id integer, label text, created_at text, updated_at text);"
     sql = sql + "create table orm_accounts (id integer primary key, email_address text, password_digest text, created_at text, updated_at text);"
     sql = sql + "create table orm_thing_defaults (id integer primary key, title text);"
+    sql = sql + "create table cache_probes (id integer primary key, name text); insert into cache_probes (id, name) values (1, 'one');"
+    sql = sql + "create table cache_others (id integer primary key, name text); insert into cache_others (id, name) values (1, 'other');"
     rdb = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(tmp + "/mvc.db") + " \"" + sql + "\"")
     MountainSpecHelper.fail_with("db setup", rdb.output) unless rdb.ok?
     bin = tmp + "/app"
@@ -510,6 +512,41 @@ describe "mountain" do
     second = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(url))
     expect(second.output).to eq("fast-cache-probe-body")
     expect(MountainSpecHelper.exists?(marker)).to be_false
+  end
+
+  it "invalidates cached pages by database dependency tags" do
+    probe = state.base + "/cache-probe"
+    other = state.base + "/cache-other"
+    hits = state.tmp + "/cache-other.hits"
+    MountainSpecHelper.run("rm -f " + MountainSpecHelper.quote(hits))
+    first = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(probe))
+    expect(first.output).to eq("one")
+    other_first = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(other))
+    expect(other_first.output).to eq("other")
+    expect(MountainSpecHelper.read(hits)).to eq("x")
+    update = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'name=two' " + MountainSpecHelper.quote(state.base + "/cache-probe-update"))
+    expect(update.output).to eq("updated")
+    second = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(probe))
+    expect(second.output).to eq("two")
+    other_second = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(other))
+    expect(other_second.output).to eq("other")
+    expect(MountainSpecHelper.read(hits)).to eq("x")
+    MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'name=changed' " + MountainSpecHelper.quote(state.base + "/cache-other-update"))
+    other_third = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(other))
+    expect(other_third.output).to eq("changed")
+    expect(MountainSpecHelper.read(hits)).to eq("xx")
+  end
+
+  it "invalidates cached fragments by database dependency tags" do
+    url = state.base + "/fragment-db?bust=1"
+    MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'name=frag-one' " + MountainSpecHelper.quote(state.base + "/cache-probe-update"))
+    first = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(url))
+    expect(first.output).to eq("<span>frag-one</span>")
+    cached = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(url))
+    expect(cached.output).to eq("<span>frag-one</span>")
+    MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'name=frag-two' " + MountainSpecHelper.quote(state.base + "/cache-probe-update"))
+    fresh = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(url))
+    expect(fresh.output).to eq("<span>frag-two</span>")
   end
 
   it "draws Rails-style routes to controllers" do

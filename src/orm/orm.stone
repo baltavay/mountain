@@ -33,6 +33,7 @@ module Mountain::ORM
   def self.query(sql : String) : Int
     result = Std::Sqlite.query(Mountain::ORM.db(), sql)
     if result.ok?
+      Mountain::Cache.track_sql(sql)
       return result.value
     end
     panic("Mountain::ORM: " + result.error)
@@ -40,12 +41,15 @@ module Mountain::ORM
 
   def self.exec(sql : String) : Bool
     result = Std::Sqlite.exec(Mountain::ORM.db(), sql)
-    result.ok?
+    ok = result.ok?
+    Mountain::Cache.after_write_sql(sql) if ok
+    ok
   end
 
   def self.exec_value(sql : String) : Int
     result = Std::Sqlite.exec(Mountain::ORM.db(), sql)
     if result.ok?
+      Mountain::Cache.after_write_sql(sql)
       return result.value
     end
     panic("Mountain::ORM: " + result.error)
@@ -209,10 +213,14 @@ module Mountain::ORM
     end
     if cols == ""
       Mountain::ORM.exec_value("insert into " + Mountain::ORM.quote_ident(table) + " default values")
-      return Mountain::ORM.scalar_int("select last_insert_rowid()")
+      new_id = Mountain::ORM.scalar_int("select last_insert_rowid()")
+      Mountain::Cache.invalidate_table(table) if new_id > 0
+      return new_id
     end
     sql = "insert into " + Mountain::ORM.quote_ident(table) + " (" + cols + ") values (" + vals + ") returning " + Mountain::ORM.quote_ident(primary_key)
-    Mountain::ORM.scalar_int(sql)
+    new_id = Mountain::ORM.scalar_int(sql)
+    Mountain::Cache.invalidate_table(table) if new_id > 0
+    new_id
   end
 
   def self.update_record(table : String, columns : Array(String),

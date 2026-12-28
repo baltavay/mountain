@@ -6,6 +6,7 @@ module Mountain::DB
     r = Std::Sqlite.query(db, sql)
     panic("sqlite: " + r.error) unless r.ok?
 
+    Mountain::Cache.track_sql(sql)
     r.value
   end
 
@@ -13,6 +14,7 @@ module Mountain::DB
   def self.query_raw(db : Int, sql : String) : Int
     r = Std::Sqlite.query(db, sql)
     if r.ok?
+      Mountain::Cache.track_sql(sql)
       r.value
     else
       0
@@ -22,7 +24,9 @@ module Mountain::DB
   # Executes a statement and returns whether it succeeded.
   def self.exec(db : Int, sql : String) : Bool
     r = Std::Sqlite.exec(db, sql)
-    r.ok?
+    ok = r.ok?
+    Mountain::Cache.after_write_sql(sql) if ok
+    ok
   end
 
   # Executes a SELECT and returns the first cell as a string. Panics on SQL

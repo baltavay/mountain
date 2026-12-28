@@ -1201,6 +1201,59 @@ app.get("/fast-cache-probe") do |ctx|
   ctx.html("fast-cache-probe-body")
 end
 
+app.get("/cache-probe") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    ctx.text(Mountain::DB.scalar(res.value, "select name from cache_probes where id = 1"))
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.post("/cache-probe-update") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    Mountain::DB.exec(res.value, "update cache_probes set name = " + Mountain::DB.quote(ctx.form_param("name")) + " where id = 1")
+    ctx.text("updated")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/cache-other") do |ctx|
+  marker = root + "/cache-other.hits"
+  Std::Fs.write(marker, Std::Fs.read(marker) + "x")
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    ctx.text(Mountain::DB.scalar(res.value, "select name from cache_others where id = 1"))
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.post("/cache-other-update") do |ctx|
+  res = Std::Sqlite.open(root + "/mvc.db")
+  if res.ok?
+    Mountain::DB.exec(res.value, "update cache_others set name = " + Mountain::DB.quote(ctx.form_param("name")) + " where id = 1")
+    ctx.text("updated")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/fragment-db") do |ctx|
+  ctx.text(Mountain::HTML.render do |h|
+    h.cache("spec:db-fragment") do
+      res = Std::Sqlite.open(root + "/mvc.db")
+      value = ""
+      if res.ok?
+        value = Mountain::DB.scalar(res.value, "select name from cache_probes where id = 1")
+      end
+      h.span(value)
+    end
+  end)
+end
+
 app.get_view("/dsl/view") do |ctx|
   RenderDslController.new(ctx).show
 end

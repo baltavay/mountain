@@ -364,7 +364,7 @@ module Mountain::PageCache
   # can serve later matching requests without spawning a request process.
   # Only anonymous, header-neutral responses are mirrored because the fast
   # path cannot replay application headers or Vary metadata.
-  def fast_store(ctx : Mountain::Context, body : String, ct : String, gz : String)
+  def fast_store(ctx : Mountain::Context, body : String, ct : String, gz : String, tags : String)
     return if body == "" || ct == ""
     return if ctx.has_request_header?("authorization") || ctx.has_request_header?("cookie")
     return if ctx.has_request_header?("range")
@@ -385,6 +385,7 @@ module Mountain::PageCache
     Std::Cache.set(base + "|h", fast_response_headers(ctx))
     Std::Cache.set(base + "|c", ct)
     Std::Cache.set(base + "|b", body)
+    Mountain::Cache.bind(tags, base)
   end
 
   # Called by the application after all middleware has finished so fast-cache
@@ -394,9 +395,11 @@ module Mountain::PageCache
     return if body == ""
     ct = ctx.attr("mountain.page_cache.fast_ct")
     gz = ctx.attr("mountain.page_cache.fast_gz")
+    tags = ctx.attr("mountain.page_cache.fast_tags")
     ctx.set_attr("mountain.page_cache.fast_body", "")
     ctx.set_attr("mountain.page_cache.fast_ct", "")
     ctx.set_attr("mountain.page_cache.fast_gz", "")
+    ctx.set_attr("mountain.page_cache.fast_tags", "")
     return if ct == ""
     return if ctx.response.status != 200
     current = ctx.response.body
@@ -405,7 +408,7 @@ module Mountain::PageCache
       return unless enc.contains("gzip")
       return unless gz != ""
     end
-    fast_store(ctx, body, ct, gz)
+    fast_store(ctx, body, ct, gz, tags)
   end
 
   def call(ctx : Mountain::Context, nxt : Proc(Void))
@@ -441,7 +444,9 @@ module Mountain::PageCache
       return
     end
 
+    Mountain::Cache.begin_collection()
     nxt.call
+    tags = Mountain::Cache.end_collection()
     vary = response_vary_tokens(ctx)
     unless response_cacheable?(ctx, vary)
       return
@@ -467,10 +472,13 @@ module Mountain::PageCache
       Std::Cache.set(meta_key, vary)
       Std::Cache.set(std_key, record)
     end
+    Mountain::Cache.bind(tags, base)
+    Mountain::Cache.bind(tags, meta_key)
 
     ctx.set_attr("mountain.page_cache.fast_body", body)
     ctx.set_attr("mountain.page_cache.fast_ct", ct)
     ctx.set_attr("mountain.page_cache.fast_gz", gz)
+    ctx.set_attr("mountain.page_cache.fast_tags", tags)
 
     if gz != ""
       ensure_vary_accept_encoding(ctx)

@@ -14,10 +14,21 @@ module Mountain::FragmentCache
   def self.fetch(key : String, version : String = "") : String
     full = Mountain::FragmentCache.key(key, version)
     cached = Std::Cache.get(full)
-    return cached if cached != ""
+    if cached != ""
+      Mountain::Cache.include_tags(Std::Cache.get(full + "|tags"))
+      return cached
+    end
 
+    standalone = !Mountain::Cache.active?
+    Mountain::Cache.begin_collection() if standalone
     rendered = yield
-    Std::Cache.set(full, rendered) if rendered != ""
+    tags = Mountain::Cache.current_tags
+    Mountain::Cache.end_collection() if standalone
+    if rendered != ""
+      Std::Cache.set(full, rendered)
+      Std::Cache.set(full + "|tags", tags)
+      Mountain::Cache.bind(tags, full)
+    end
     rendered
   end
 
