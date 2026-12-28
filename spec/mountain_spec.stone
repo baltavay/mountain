@@ -238,6 +238,24 @@ describe "mountain" do
     expect(r.output).to eq("a=a|b=b|last=b|n=2|s=b")
   end
 
+  it "paginates relations with Kaminari-style metadata and markup" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/pagination?page=2&per=3"))
+    expect(r.output).to start_with("page=2|per=3|total=7|pages=3|first=false|last=false|oor=false|next=3|prev=1|names=u4,u5,u6|html=")
+    expect(r.output).to contain("<nav class=\"pagination\"")
+    expect(r.output).to contain("<span class=\"first\">")
+    expect(r.output).to contain("<a href=\"/pagination?page=3\">3</a>")
+    expect(r.output).to contain("<span class=\"next\">")
+    r4 = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/pagination?page=2&per=2"))
+    expect(r4.output).to contain("<a href=\"/pagination?page=4&amp;per=2\">4</a>")
+    r1 = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/pagination?page=1&per=3"))
+    expect(r1.output).to start_with("page=1|per=3|total=7|pages=3|first=true|last=false|oor=false|next=2|prev=|names=u1,u2,u3|")
+    expect(r1.output).to_not contain("<span class=\"first\">")
+    r2 = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/pagination?page=3&per=3"))
+    expect(r2.output).to start_with("page=3|per=3|total=7|pages=3|first=false|last=true|oor=false|next=|prev=2|names=u7|")
+    r3 = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/pagination?page=1&per=50"))
+    expect(r3.output).to start_with("page=1|per=50|total=7|pages=1|first=true|last=true|oor=false|next=|prev=|names=u1,u2,u3,u4,u5,u6,u7|html=")
+  end
+
   it "reads params, query and cookies" do
     r = MountainSpecHelper.run("curl -s --max-time 3 -H 'Cookie: a=hello' " + MountainSpecHelper.quote(state.base + "/users/42?q=hello+world"))
     expect(r.output).to eq("user 42 q=hello world cookie=hello")

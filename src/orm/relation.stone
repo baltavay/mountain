@@ -3,14 +3,22 @@
 # Model class methods (`where`, `all`, scopes, has_many associations) return
 # `Mountain::Relation(Model)`. Queries stay lazy until `to_a`, `first`, `last`,
 # `count`, etc. Chainable methods never mutate the receiver.
+#
+# Pagination follows Kaminari:
+#   Article.where(...).order("id desc").page(params.get("page")).per(params.get("per"), 25, 100)
+# The relation itself exposes `current_page`, `per_page`, `total_count`,
+# `total_pages`, `pagination`, and relation metadata helpers.
 module Mountain::Relation(T)
   conditions : String = ""
   order_sql : String = ""
   limit_value : Int = 0
   offset_value : Int = 0
+  page_value : Int = 0
+  per_page_value : Int = 0
 
   def initialize(@conditions : String = "", @order_sql : String = "",
-    @limit_value : Int = 0, @offset_value : Int = 0)
+    @limit_value : Int = 0, @offset_value : Int = 0,
+    @page_value : Int = 0, @per_page_value : Int = 0)
   end
 
   def where(conditions : String = "", order : String = "", limit : Int = 0,
@@ -22,7 +30,8 @@ module Mountain::Relation(T)
     new_order = order != "" ? order : @order_sql
     new_limit = limit > 0 ? limit : @limit_value
     new_offset = offset > 0 ? offset : @offset_value
-    Mountain::Relation(T).new(merged, new_order, new_limit, new_offset)
+    Mountain::Relation(T).new(merged, new_order, new_limit, new_offset,
+      @page_value, @per_page_value)
   end
 
   def where_attributes(attrs : Hash(String, String), order : String = "",
@@ -35,22 +44,116 @@ module Mountain::Relation(T)
   end
 
   def reorder(value : String) : Mountain::Relation(T)
-    Mountain::Relation(T).new(@conditions, value, @limit_value, @offset_value)
+    Mountain::Relation(T).new(@conditions, value, @limit_value, @offset_value,
+      @page_value, @per_page_value)
   end
 
   def limit(value : Int) : Mountain::Relation(T)
-    Mountain::Relation(T).new(@conditions, @order_sql, value, @offset_value)
+    Mountain::Relation(T).new(@conditions, @order_sql, value, @offset_value,
+      @page_value, @per_page_value)
   end
 
   def offset(value : Int) : Mountain::Relation(T)
-    Mountain::Relation(T).new(@conditions, @order_sql, @limit_value, value)
+    Mountain::Relation(T).new(@conditions, @order_sql, @limit_value, value,
+      @page_value, @per_page_value)
+  end
+
+  # Sets the 1-based page for this relation (Kaminari `page`).
+  def page(value : Int = 1) : Mountain::Relation(T)
+    Mountain::Relation(T).new(@conditions, @order_sql, @limit_value,
+      @offset_value, Mountain::Pagination.page_number(value), @per_page_value)
+  end
+
+  # Sets the number of records per page (Kaminari `per`).
+  def per(value : Int, default_per : Int = 25, max_per : Int = 100) : Mountain::Relation(T)
+    n = Mountain::Pagination.per_page(value, default_per, max_per)
+    Mountain::Relation(T).new(@conditions, @order_sql, @limit_value,
+      @offset_value, @page_value, n)
+  end
+
+  # Returns the normalized current page (1 when pagination was not requested).
+  def current_page : Int
+    @page_value > 0 ? @page_value : 1
+  end
+
+  # Returns the effective per-page size.
+  def per_page : Int
+    return @per_page_value if @per_page_value > 0
+    return @limit_value if @limit_value > 0
+
+    25
+  end
+
+  # Returns true when page/per pagination was requested on this relation.
+  def paginated? : Bool
+    @page_value > 0
+  end
+
+  # Total number of records matching the relation conditions (ignoring page).
+  def total_count : Int
+    count()
+  end
+
+  def total_pages : Int
+    total = total_count()
+    return 0 if total <= 0
+
+    per = per_page()
+    return 0 if per <= 0
+
+    (total + per - 1) / per
+  end
+
+  def first_page? : Bool
+    current_page() <= 1
+  end
+
+  def last_page? : Bool
+    current_page() >= total_pages()
+  end
+
+  def out_of_range? : Bool
+    current_page() > total_pages()
+  end
+
+  def next_page : Option(Int)
+    return None if current_page() >= total_pages()
+
+    Some(current_page() + 1)
+  end
+
+  def prev_page : Option(Int)
+    return None if current_page() <= 1
+
+    Some(current_page() - 1)
+  end
+
+  # Returns non-generic pagination metadata for views/helpers.
+  def pagination : Mountain::Pagination::Navigation
+    Mountain::Pagination::Navigation.new(current_page(), per_page(), total_count())
+  end
+
+  def pagination_html(path : String, default_per : Int = 25,
+    first_label : String = "First", previous_label : String = "Previous",
+    next_label : String = "Next", last_label : String = "Last",
+    truncate_label : String = "...", page_class : String = "page",
+    nav_class : String = "pagination", aria_label : String = "pager") : String
+    pagination().render(path, default_per, first_label, previous_label,
+      next_label, last_label, truncate_label, page_class, nav_class, aria_label)
   end
 
   def to_a : Array(T)
     order_by = @order_sql
     order_by = T.primary_key() + " asc" if order_by == ""
+    limit_n = @limit_value
+    offset_n = @offset_value
+    if @page_value > 0
+      p = per_page()
+      limit_n = p
+      offset_n = (@page_value - 1) * p
+    end
     r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
-      @conditions, order_by, @limit_value, @offset_value)
+      @conditions, order_by, limit_n, offset_n)
     out : Array(T) = []
     i = 0
     n = Mountain::DB.rows(r)

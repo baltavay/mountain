@@ -1,0 +1,159 @@
+# Kaminari-style pagination metadata and HTML renderer.
+#
+# Relations expose `page`, `per`, `pagination`, and Kaminari-like metadata:
+# `current_page`, `per_page`, `total_count`, `total_pages`, `first_page?`,
+# `last_page?`, `out_of_range?`, `next_page`, and `prev_page`.
+module Mountain::Pagination
+  # Returns a normalized page number (minimum 1).
+  def self.page_number(value : Int) : Int
+    value < 1 ? 1 : value
+  end
+
+  # Parses a page value from request parameters (minimum 1).
+  def self.parse_page(value : String) : Int
+    Mountain::Pagination.page_number(value.strip.to_i)
+  end
+
+  # Returns a per-page value with default and optional maximum cap.
+  def self.per_page(value : Int, default_per : Int = 25, max_per : Int = 100) : Int
+    n = value
+    n = default_per if n < 1
+    n = max_per if max_per > 0 && n > max_per
+    n
+  end
+
+  # Parses a per-page value from request parameters.
+  def self.parse_per(value : String, default_per : Int = 25, max_per : Int = 100) : Int
+    Mountain::Pagination.per_page(value.strip.to_i, default_per, max_per)
+  end
+
+  # Builds a Kaminari-compatible page URL. Non-default `per` is preserved.
+  def self.href(path : String, page : Int, per : Int, default_per : Int = 25) : String
+    url = path + "?page=" + "#{page}"
+    url = url + "&per=" + "#{per}" if per != default_per
+    url
+  end
+
+  # Renders Kaminari-compatible pagination markup.
+  def self.render(current_page : Int, per_page : Int, total_count : Int,
+    path : String, default_per : Int = 25,
+    first_label : String = "First", previous_label : String = "Previous",
+    next_label : String = "Next", last_label : String = "Last",
+    truncate_label : String = "...", page_class : String = "page",
+    nav_class : String = "pagination", aria_label : String = "pager") : String
+    per = per_page
+    per = default_per if per < 1
+    per = 25 if per < 1
+    pages = total_count <= 0 ? 0 : (total_count + per - 1) / per
+    return "" if pages <= 1
+
+    cur = current_page
+    cur = 1 if cur < 1
+    cur = pages if cur > pages
+    rendered = Mountain::HTML.render do |h|
+      attrs = " role=\"navigation\"" + Mountain::HTML.tag_attr("aria-label", aria_label)
+      h.nav(class: nav_class, attrs: attrs) do
+        if cur > 1
+          h.tag("span", class: "first") do
+            h.a(first_label, href: Mountain::Pagination.href(path, 1, per, default_per))
+          end
+          h.tag("span", class: "prev") do
+            h.a(previous_label,
+              href: Mountain::Pagination.href(path, cur - 1, per, default_per),
+              rel: "prev")
+          end
+        end
+        show_gap = false
+        i = 1
+        while i <= pages
+          visible = pages <= 7 || i <= 1 || i >= pages || (i >= cur - 2 && i <= cur + 2)
+          if visible
+            if show_gap
+              h.span(truncate_label, class: "page gap")
+              show_gap = false
+            end
+            cls = page_class
+            cls = cls + " current" if i == cur
+            h.tag("span", class: cls) do
+              if i == cur
+                h.text("#{i}")
+              else
+                h.a("#{i}", href: Mountain::Pagination.href(path, i, per, default_per))
+              end
+            end
+          else
+            show_gap = true
+          end
+          i = i + 1
+        end
+        if cur < pages
+          h.tag("span", class: "next") do
+            h.a(next_label,
+              href: Mountain::Pagination.href(path, cur + 1, per, default_per),
+              rel: "next")
+          end
+          h.tag("span", class: "last") do
+            h.a(last_label, href: Mountain::Pagination.href(path, pages, per, default_per))
+          end
+        end
+      end
+    end
+    rendered
+  end
+end
+
+# Non-generic pagination metadata object usable from views and relations.
+module Mountain::Pagination::Navigation
+  current_page : Int = 1
+  per_page_value : Int = 25
+  total_count : Int = 0
+
+  def initialize(@current_page : Int = 1, @per_page_value : Int = 25,
+    @total_count : Int = 0)
+  end
+
+  def per_page : Int
+    @per_page_value < 1 ? 25 : @per_page_value
+  end
+
+  def total_pages : Int
+    return 0 if @total_count <= 0
+
+    p = per_page()
+    (@total_count + p - 1) / p
+  end
+
+  def first_page? : Bool
+    @current_page <= 1
+  end
+
+  def last_page? : Bool
+    @current_page >= total_pages()
+  end
+
+  def out_of_range? : Bool
+    @current_page > total_pages()
+  end
+
+  def next_page : Option(Int)
+    return None if @current_page >= total_pages()
+
+    Some(@current_page + 1)
+  end
+
+  def prev_page : Option(Int)
+    return None if @current_page <= 1
+
+    Some(@current_page - 1)
+  end
+
+  def render(path : String, default_per : Int = 25,
+    first_label : String = "First", previous_label : String = "Previous",
+    next_label : String = "Next", last_label : String = "Last",
+    truncate_label : String = "...", page_class : String = "page",
+    nav_class : String = "pagination", aria_label : String = "pager") : String
+    Mountain::Pagination.render(@current_page, per_page(), @total_count, path,
+      default_per, first_label, previous_label, next_label, last_label,
+      truncate_label, page_class, nav_class, aria_label)
+  end
+end

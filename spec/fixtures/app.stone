@@ -1486,6 +1486,41 @@ app.get("/orm-rel") do |ctx|
   end
 end
 
+app.get("/pagination") do |ctx|
+  handle = Std::Sqlite.open(root + "/mvc.db")
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    Mountain::ORM.exec("delete from orm_users")
+    i = 1
+    while i <= 7
+      OrmUser.create({"email" => "p#{i}@example.com", "name" => "u#{i}", "active" => "true"})
+      i = i + 1
+    end
+    page = Mountain::Pagination.parse_page(ctx.query_param("page"))
+    per = Mountain::Pagination.parse_per(ctx.query_param("per"), 3, 100)
+    rel = OrmUser.page(page).per(per, 3, 100).order("id asc")
+    names = ""
+    rel.to_a().each do |u|
+      names = names + "," if names != ""
+      names = names + u.name
+    end
+    next_s = ""
+    n = rel.next_page()
+    if n.some?
+      next_s = "#{n.value}"
+    end
+    prev_s = ""
+    pv = rel.prev_page()
+    if pv.some?
+      prev_s = "#{pv.value}"
+    end
+    html = rel.pagination().render("/pagination", 3, "First", "Prev", "Next", "Last", "...", "page")
+    ctx.text("page=#{rel.current_page()}|per=#{rel.per_page()}|total=#{rel.total_count()}|pages=#{rel.total_pages()}|first=#{rel.first_page?()}|last=#{rel.last_page?()}|oor=#{rel.out_of_range?()}|next=#{next_s}|prev=#{prev_s}|names=#{names}|html=#{html}")
+  else
+    ctx.text("db-error")
+  end
+end
+
 app.get("/orm") do |ctx|
   handle = Std::Sqlite.open(root + "/mvc.db")
   if handle.ok?
