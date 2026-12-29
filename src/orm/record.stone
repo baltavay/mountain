@@ -2,19 +2,16 @@
 #
 #   module User
 #     include Mountain::Record
-#     table "users"
-#
-#     id : Int = 0
-#     email : String = ""
-#     created_at : String = ""
-#     updated_at : String = ""
 #
 #     validates :email, presence: true, email: true
 #   end
 #
-# The Stone compiler injects the per-model hooks used below, including
-# `table_name`, `find`, `find_by`, `where`, `all`, `create`, `build`,
-# `update`, `destroy`, row loading and attribute serialization.
+# The Stone compiler derives fields from `db/schema.stone` using the
+# pluralized, snake-cased model name as the table (unless `table "..."` is set)
+# and injects the per-model hooks used below, including `table_name`, `find`,
+# `find_by`, `where`, `all`, `create`, `build`, `update`, `destroy`, row
+# loading and attribute serialization. Explicit field declarations remain
+# supported for models not backed by the schema.
 module Mountain::Record
   include Mountain::ModelCallbacks
 

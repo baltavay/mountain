@@ -124,13 +124,6 @@ end
 ```stone
 module Article
   include Mountain::Record
-  table "articles"
-
-  id : Int = 0
-  title : String = ""
-  published : Bool = false
-  created_at : String = ""
-  updated_at : String = ""
 
   validates :title, presence: true, length_max: 200
 
@@ -148,6 +141,14 @@ Article.create(title: "Hello")
 Article.published.order("created_at desc").limit(10).to_a
 Article.find(1).comments.where("approved = 1").count
 ```
+
+Models declare no attributes by default. The compiler reads `db/schema.stone`
+and generates typed fields for `Article` from the `articles` table; the default
+table name is the pluralized, snake-cased model name. `table "..."` remains an
+override, and explicit field declarations remain available for tables not in
+the schema or for non-column model state. A method with the same name as a
+column shadows the generated getter (use `@column` inside the model for the raw
+stored value).
 
 ## Migrations and schema
 

@@ -128,19 +128,9 @@ module Mountain::CLITasks::Generators
 
   def self.model_content(module_name : String, table : String,
     fields : Array(Mountain::CLITasks::Field), timestamps : Bool) : String
-    out = "module " + module_name + "\n"
-    out = out + "  include Mountain::Record\n"
-    out = out + "  table \"" + table + "\"\n\n"
-    out = out + "  id : Int = 0\n"
-    fields.each do |field|
-      out = out + "  " + field.name + " : " + Mountain::CLITasks::Generators.stone_type(field.type)
-      out = out + " = " + Mountain::CLITasks::Generators.default_literal(field.type) + "\n"
-    end
-    if timestamps
-      out = out + "  created_at : String = \"\"\n"
-      out = out + "  updated_at : String = \"\"\n"
-    end
-    out + "end\n"
+    # Columns and the table name are derived from db/schema.stone by the
+    # compiler, matching Rails models that declare no attributes.
+    "module " + module_name + "\n  include Mountain::Record\nend\n"
   end
 
   def self.create_migration_content(module_name : String, table : String,
