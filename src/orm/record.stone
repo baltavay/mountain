@@ -124,14 +124,6 @@ module Mountain::Record
   # are handled by model hooks, matching Rails' accepts_nested_attributes_for
   # and ActiveStorage callbacks.
 
-  def form_params_immutable(creating : Bool) : String
-    if creating
-      "id,created_at,updated_at"
-    else
-      "id,created_at,updated_at,type"
-    end
-  end
-
   def validate_form_params(group : Mountain::ParameterGroup, creating : Bool) : Bool
     true
   end
@@ -152,10 +144,8 @@ module Mountain::Record
     creating : Bool) : Hash(String, String)
     out : Hash(String, String) = {}
     columns = attributes()
-    immutable = "," + form_params_immutable(creating) + ","
     group.keys.each do |key|
       next unless columns.has?(key)
-      next if immutable.contains("," + key + ",")
       out[key] = group.get(key)
     end
     out

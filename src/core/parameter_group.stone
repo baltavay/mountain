@@ -3,8 +3,29 @@ module Mountain::ParameterGroup
   params : Mountain::ActionParams
   prefix : String
   node : Int
+  allowed : Array(String) = []
+  nested_allowed : Array(String) = []
+  restricted : Bool = false
 
-  def initialize(@params : Mountain::ActionParams, @prefix : String, @node : Int = 0)
+  def initialize(@params : Mountain::ActionParams, @prefix : String, @node : Int = 0,
+    @allowed : Array(String) = [], @nested_allowed : Array(String) = [],
+    @restricted : Bool = false)
+  end
+
+  # Returns true when `name` is allowed by this strong-parameter view.
+  def key_allowed(name : String) : Bool
+    return true unless @restricted
+    @allowed.each do |allowed_name|
+      return true if allowed_name == name
+    end
+    false
+  end
+
+  # Returns a restricted strong-parameter view (Rails `permit`). Scalar names
+  # and nested association keys are allowed at this level; `nested` restricts
+  # names inside nested attribute groups.
+  def permit_group(names : Array(String), nested : Array(String) = []) : Mountain::ParameterGroup
+    Mountain::ParameterGroup.new(@params, @prefix, @node, names, nested, true)
   end
 
   # Returns the raw JSON node handle for this group (0 when missing).
@@ -15,6 +36,7 @@ module Mountain::ParameterGroup
   def raw_child(name : String) : Int
     return 0 if @node == 0 || !Std::Json.is_object(@node)
     return 0 if name == ""
+    return 0 unless key_allowed(name)
 
     Std::Json.lookup(@node, name)
   end
@@ -39,11 +61,13 @@ module Mountain::ParameterGroup
 
   # Returns the multipart file uploaded under `name`.
   def file(name : String) : Std::Http::Upload
+    return Std::Http::Upload.new unless key_allowed(name)
     @params.file(full_key(name))
   end
 
   # Returns true when `name` has a non-empty multipart file upload.
   def has_file?(name : String) : Bool
+    return false unless key_allowed(name)
     @params.has_file?(full_key(name))
   end
 
@@ -59,7 +83,8 @@ module Mountain::ParameterGroup
       while i < n
         key = Std::Json.object_key(child, i)
         value = Std::Json.object_value(child, i)
-        out.push(Mountain::ParameterGroup.new(@params, full_key(name) + "[" + key + "]", value))
+        out.push(Mountain::ParameterGroup.new(@params, full_key(name) + "[" + key + "]",
+          value, @nested_allowed, @nested_allowed, @restricted))
         i = i + 1
       end
     elsif Std::Json.is_array(child)
@@ -67,7 +92,9 @@ module Mountain::ParameterGroup
       n = Std::Json.array_len(child)
       while i < n
         value = Std::Json.array_get(child, i)
-        out.push(Mountain::ParameterGroup.new(@params, full_key(name) + "[" + Mountain::ORM.sql_int(i) + "]", value))
+        out.push(Mountain::ParameterGroup.new(@params,
+          full_key(name) + "[" + Mountain::ORM.sql_int(i) + "]",
+          value, @nested_allowed, @nested_allowed, @restricted))
         i = i + 1
       end
     end
@@ -111,7 +138,8 @@ module Mountain::ParameterGroup
 
   # Returns a nested parameter group.
   def group(name : String) : Mountain::ParameterGroup
-    Mountain::ParameterGroup.new(@params, full_key(name), raw_child(name))
+    Mountain::ParameterGroup.new(@params, full_key(name), raw_child(name),
+      @nested_allowed, @nested_allowed, @restricted)
   end
 
   # Returns every value for a repeated or array parameter in this group.
@@ -151,7 +179,7 @@ module Mountain::ParameterGroup
     while i < n
       k = Std::Json.object_key(@node, i)
       v = Std::Json.object_value(@node, i)
-      out[k] = Mountain::Params.json_string(v)
+      out[k] = Mountain::Params.json_string(v) if key_allowed(k)
       i = i + 1
     end
     out
@@ -164,7 +192,8 @@ module Mountain::ParameterGroup
     i = 0
     n = Std::Json.object_len(@node)
     while i < n
-      out.push(Std::Json.object_key(@node, i))
+      key = Std::Json.object_key(@node, i)
+      out.push(key) if key_allowed(key)
       i = i + 1
     end
     out

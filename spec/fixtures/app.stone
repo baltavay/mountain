@@ -1486,12 +1486,21 @@ app.post("/orm-params") do |ctx|
   else
     Mountain::ORM.configure(res.value)
     Mountain::ORM.exec("create table orm_users (id integer primary key, email text, name text, nickname text, active integer, score real, code text, posts_count integer, created_at text, updated_at text)")
-    u = OrmUser.create(ctx.params.require("user"))
-    created = u.persisted? && u.id > 0 && u.email == "param@example.com" && u.name == "Param"
-    updated = u.update(ctx.params.require("update"))
+    user_group = ctx.params.require("user").permit_group(["email", "name"], [])
+    u = OrmUser.create(user_group)
+    created = u.persisted? && u.id > 0 && u.id != 999 && u.email == "param@example.com" && u.name == "Param"
+    update_group = ctx.params.require("update").permit_group(["email", "name"], [])
+    updated = u.update(update_group)
     reloaded = OrmUser.find(u.id)
-    ctx.text("created=#{created}|updated=#{updated}|name=#{reloaded.name}|email=#{reloaded.email}")
+    safe = reloaded.id == u.id && reloaded.created_at != "hack"
+    ctx.text("created=#{created}|updated=#{updated}|name=#{reloaded.name}|email=#{reloaded.email}|safe=#{safe}")
   end
+end
+
+app.post("/permit-group") do |ctx|
+  group = ctx.params.require("item").permit_group(["name", "nested"], ["keep"])
+  nested = group.group("nested")
+  ctx.text("name=#{group.get("name")}|denied=#{group.has?("denied")}|keys=#{group.keys.size}|nested=#{nested.get("keep")}/#{nested.has?("drop")}")
 end
 
 app.get("/schema-rebuild-check") do |ctx|

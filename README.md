@@ -138,8 +138,9 @@ end
 
 ```stone
 Article.create({"title" => "Hello"})
-Article.create(params.require("article"))
-article.update(params.require("article"))
+group = params.require("article").permit_group(["title", "body"])
+Article.create(group)
+article.update(group)
 Article.published.order("created_at desc").limit(10).to_a
 Article.find(1).comments.where("approved = 1").count
 ```
@@ -157,7 +158,10 @@ stored value).
 assignment plus model hooks (`validate_form_params`, `prepare_form_params`,
 `apply_form_params`, `cleanup_form_params`) for nested attributes and uploads;
 `Mountain::ParameterGroup` and Hash overloads coexist through Stone's method
-overloading.
+overloading. Strong parameters live in controllers, Rails-style:
+`params.require("article").permit_group([...], [nested keys])` returns a filtered
+group; scalar keys, nested attribute groups, and uploads outside the explicit
+allowlists are ignored before they reach the model.
 
 ## Migrations and schema
 
