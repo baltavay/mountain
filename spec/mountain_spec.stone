@@ -24,6 +24,7 @@ describe "mountain" do
     sql = sql + "create table orm_taggings (id integer primary key, taggable_type text, taggable_id integer, label text, created_at text, updated_at text);"
     sql = sql + "create table orm_accounts (id integer primary key, email_address text, password_digest text, created_at text, updated_at text);"
     sql = sql + "create table orm_thing_defaults (id integer primary key, title text);"
+    sql = sql + "create table orm_sti_items (id integer primary key, type text, name text);"
     sql = sql + "create table cache_probes (id integer primary key, name text); insert into cache_probes (id, name) values (1, 'one');"
     sql = sql + "create table cache_others (id integer primary key, name text); insert into cache_others (id, name) values (1, 'other');"
     rdb = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(tmp + "/mvc.db") + " \"" + sql + "\"")
@@ -719,6 +720,11 @@ describe "mountain" do
   it "provides Rails-like schema and migration DSL" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/schema"))
     expect(r.output).to eq("up1=true|up1_again=false|up2=true|rb2=true|define=true|id=true|active=true|price=2.5|ts=true|notes=0|idx=1|version=20261223000003|down1=true|gone=true")
+  end
+
+  it "scopes STI subclasses to their type and shares the base table" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/orm-sti"))
+    expect(r.output).to eq("book=OrmStiBook|Dune|book|true|true|true|true|false|false|true|Dune 2|true|OrmStiPen|pen|true|true|true|true|1|1")
   end
 
   it "provides Active Record style ORM models" do

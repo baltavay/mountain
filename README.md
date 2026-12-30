@@ -153,6 +153,46 @@ the schema or for non-column model state. A method with the same name as a
 column shadows the generated getter (use `@column` inside the model for the raw
 stored value).
 
+### Single-table inheritance
+
+STI uses one shared table and a type column:
+
+```stone
+module Resource
+  include Mountain::Record
+  sti_column "type"
+  abstract true
+
+  scope :ordered, order: "position asc, id asc"
+end
+
+module Product
+  include Resource
+
+  has_many :images, class_name: "ProductImage", foreign_key: "resourceable_id"
+end
+
+module ProductImage
+  include Resource
+end
+```
+
+Subclasses inherit the base table, fields, associations, validations, scopes,
+and callbacks. Every query is automatically scoped with its type:
+
+```stone
+Product.create({"name" => "Steel"})  # stores type = "Product"
+Product.find(1)                     # only matches Product rows
+Product.count                       # only counts Product rows
+Product.where("name != ''")         # relation condition + product scope
+```
+
+`sti_type "CustomType"` overrides the stored value (default: module name).
+The type column is assigned on `new`/`build`/`create`/`save` and cannot be
+changed by mass assignment. `abstract true` prevents instantiating the base
+model directly. Associations targeting an STI subclass keep both their class
+and type scope, including `dependent: :destroy`.
+
 `create`/`build`/`update`/`save` accept either a `Hash(String, String)` or a strong-params
 `Mountain::ParameterGroup`. ParameterGroup submissions assign permitted scalar
 columns present on the model and then call `save` (or `update`); form-only

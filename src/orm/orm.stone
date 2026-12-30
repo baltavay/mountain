@@ -156,6 +156,14 @@ module Mountain::ORM
     out == "" ? "id desc" : out
   end
 
+  def self.and_conditions(a : String, b : String) : String
+    left = a.strip
+    right = b.strip
+    return right if left == "" || left == "1 = 1"
+    return left if right == "" || right == "1 = 1"
+    "(" + left + ") and (" + right + ")"
+  end
+
   def self.conditions_sql(attrs : Hash(String, String)) : String
     out = ""
     attrs.each do |column, value|
@@ -224,7 +232,8 @@ module Mountain::ORM
   end
 
   def self.update_record(table : String, columns : Array(String),
-    attrs : Hash(String, String), primary_key : String, primary_value : Int) : Bool
+    attrs : Hash(String, String), primary_key : String, primary_value : Int,
+    conditions : String = "") : Bool
     return false if primary_value <= 0
     sets = ""
     columns.each do |column|
@@ -235,12 +244,21 @@ module Mountain::ORM
     end
     return false if sets == ""
     sql = "update " + Mountain::ORM.quote_ident(table) + " set " + sets + " where " + Mountain::ORM.quote_ident(primary_key) + " = " + Mountain::ORM.sql_int(primary_value)
+    cond = conditions.strip
+    if cond != "" && cond != "1 = 1"
+      sql = sql + " and (" + cond + ")"
+    end
     Mountain::ORM.exec(sql)
   end
 
-  def self.delete_record(table : String, primary_key : String, primary_value : Int) : Bool
+  def self.delete_record(table : String, primary_key : String, primary_value : Int,
+    conditions : String = "") : Bool
     return false if primary_value <= 0
     sql = "delete from " + Mountain::ORM.quote_ident(table) + " where " + Mountain::ORM.quote_ident(primary_key) + " = " + Mountain::ORM.sql_int(primary_value)
+    cond = conditions.strip
+    if cond != "" && cond != "1 = 1"
+      sql = sql + " and (" + cond + ")"
+    end
     Mountain::ORM.exec(sql)
   end
 end

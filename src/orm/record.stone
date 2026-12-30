@@ -17,6 +17,13 @@ module Mountain::Record
 
   # Default hooks keep the mixin self-contained; concrete models include
   # compiler-generated implementations which take precedence.
+  def self.__orm_scope_conditions : String
+    ""
+  end
+
+  def __orm_ensure_sti_type
+  end
+
   def __orm_pk_value : Int
     0
   end
@@ -83,6 +90,7 @@ module Mountain::Record
   end
 
   def save : Bool
+    __orm_ensure_sti_type()
     if persisted?
       ok = perform_update(proc do
         __orm_prepare_timestamps(false)

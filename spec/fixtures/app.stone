@@ -343,6 +343,35 @@ module OrmThingDefault
   title : String = ""
 end
 
+module OrmStiItem
+  include Mountain::Record
+  table "orm_sti_items"
+  sti_column "type"
+  abstract true
+
+  id : Int = 0
+  type : String = ""
+  name : String = ""
+
+  scope :named, where: "name != ''"
+end
+
+module OrmStiBook
+  include OrmStiItem
+
+  def kind : String
+    "book"
+  end
+end
+
+module OrmStiPen
+  include OrmStiItem
+
+  def kind : String
+    "pen"
+  end
+end
+
 module CallbackProbeController
   include Mountain::Controller
 
@@ -1644,6 +1673,42 @@ app.get("/pagination") do |ctx|
     end
     html = rel.pagination().render("/pagination", 3, "First", "Prev", "Next", "Last", "...", "page")
     ctx.text("page=#{rel.current_page()}|per=#{rel.per_page()}|total=#{rel.total_count()}|pages=#{rel.total_pages()}|first=#{rel.first_page?()}|last=#{rel.last_page?()}|oor=#{rel.out_of_range?()}|next=#{next_s}|prev=#{prev_s}|names=#{names}|html=#{html}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/orm-sti") do |ctx|
+  handle = Std::Sqlite.open(root + "/mvc.db")
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    Mountain::ORM.exec("delete from orm_sti_items")
+
+    book = OrmStiBook.create({"name" => "Dune", "type" => "OrmStiPen"})
+    pen = OrmStiPen.new()
+    pen.name = "Blue"
+    pen_saved = pen.save()
+    explicit_new = OrmStiBook.new().type == "OrmStiBook"
+
+    book_found = OrmStiBook.find(book.id)
+    pen_miss = !OrmStiPen.find(book.id).persisted?
+    pen_found = OrmStiPen.find(pen.id)
+    book_miss = !OrmStiBook.find(pen.id).persisted?
+
+    book_where = OrmStiBook.where("name != ''").count() == 1
+    pen_where = OrmStiPen.where("name != ''").count() == 1
+    scoped = OrmStiBook.named.count() == 1 && OrmStiPen.named.count() == 1
+    base_count = OrmStiItem.count() == 2
+
+    update_wrong = OrmStiPen.update(book.id, {"name" => "Nope"})
+    destroy_wrong = OrmStiPen.destroy(book.id)
+    update_ok = OrmStiBook.update(book.id, {"name" => "Dune 2"})
+    reloaded = OrmStiBook.find(book.id)
+    destroy_ok = OrmStiPen.find(pen.id).destroy()
+    remaining = OrmStiBook.count()
+    gone = OrmStiItem.count()
+
+    ctx.text("book=#{book.type}|#{book_found.name}|#{book_found.kind}|#{pen_miss}|#{explicit_new}|#{book_where}|#{scoped}|#{update_wrong}|#{destroy_wrong}|#{update_ok}|#{reloaded.name}|#{pen_saved}|#{pen.type}|#{pen_found.kind}|#{book_miss}|#{pen_where}|#{base_count}|#{destroy_ok}|#{remaining}|#{gone}")
   else
     ctx.text("db-error")
   end

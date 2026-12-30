@@ -142,6 +142,10 @@ module Mountain::Relation(T)
       next_label, last_label, truncate_label, page_class, nav_class, aria_label)
   end
 
+  def scoped_conditions : String
+    Mountain::ORM.and_conditions(T.__orm_scope_conditions(), @conditions)
+  end
+
   def to_a : Array(T)
     order_by = @order_sql
     order_by = T.primary_key() + " asc" if order_by == ""
@@ -153,7 +157,7 @@ module Mountain::Relation(T)
       offset_n = (@page_value - 1) * p
     end
     r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
-      @conditions, order_by, limit_n, offset_n)
+      scoped_conditions(), order_by, limit_n, offset_n)
     out : Array(T) = []
     i = 0
     n = Mountain::DB.rows(r)
@@ -172,7 +176,7 @@ module Mountain::Relation(T)
     order_by = @order_sql
     order_by = T.primary_key() + " asc" if order_by == ""
     r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
-      @conditions, order_by, 1, 0)
+      scoped_conditions(), order_by, 1, 0)
     if Mountain::DB.rows(r) <= 0
       return T.new()
     end
@@ -187,7 +191,7 @@ module Mountain::Relation(T)
       order_by = Mountain::ORM.reverse_order(order_by)
     end
     r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
-      @conditions, order_by, 1, 0)
+      scoped_conditions(), order_by, 1, 0)
     if Mountain::DB.rows(r) <= 0
       return T.new()
     end
@@ -205,7 +209,7 @@ module Mountain::Relation(T)
   end
 
   def count : Int
-    Mountain::ORM.count_records(T.table_name(), @conditions)
+    Mountain::ORM.count_records(T.table_name(), scoped_conditions())
   end
 
   def exists? : Bool
@@ -222,8 +226,9 @@ module Mountain::Relation(T)
 
   def delete_all : Bool
     sql = "delete from " + Mountain::ORM.quote_ident(T.table_name())
-    if @conditions.strip != ""
-      sql = sql + " where " + @conditions
+    cond = scoped_conditions()
+    if cond.strip != ""
+      sql = sql + " where " + cond
     end
     Mountain::ORM.exec(sql)
   end
@@ -236,8 +241,9 @@ module Mountain::Relation(T)
     end
     return false if sets == ""
     sql = "update " + Mountain::ORM.quote_ident(T.table_name()) + " set " + sets
-    if @conditions.strip != ""
-      sql = sql + " where " + @conditions
+    cond = scoped_conditions()
+    if cond.strip != ""
+      sql = sql + " where " + cond
     end
     Mountain::ORM.exec(sql)
   end
