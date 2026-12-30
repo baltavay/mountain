@@ -1,0 +1,107 @@
+# Extracts uploaded files from multipart forms or JSON/data-URI params.
+module Mountain::Attachments
+
+  def self.ext_for_mime(mime : String) : String
+    low = mime.downcase.strip
+    return "jpg" if low == "image/jpeg" || low == "image/jpg"
+
+    return "png" if low == "image/png"
+
+    return "gif" if low == "image/gif"
+
+    return "webp" if low == "image/webp"
+
+    return "pdf" if low == "application/pdf"
+
+    return "xls" if low == "application/vnd.ms-excel"
+
+    return "xlsx" if low == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    return "doc" if low == "application/msword"
+
+    return "docx" if low == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    return "zip" if low == "application/zip"
+
+    return "txt" if low == "text/plain"
+
+    ""
+  end
+
+  def self.decode_data_uri(raw : String, fallback_name : String) : Std::Http::Upload
+    return Std::Http::Upload.new unless raw.starts_with("data:")
+
+    comma = raw.index_of(",")
+    return Std::Http::Upload.new if comma < 0
+
+    head = raw.substring(5, comma - 5)
+    payload = raw.substring(comma + 1, raw.length - comma - 1)
+    semi = head.index_of(";")
+    mime = head
+    is_base64 = false
+    if semi >= 0
+      mime = head.substring(0, semi)
+      params = head.substring(semi + 1, head.length - semi - 1)
+      is_base64 = params.downcase.contains("base64")
+    end
+    data = is_base64 ? Std::Crypto.base64_decode(payload) : Std::Url.decode(payload)
+    ext = Mountain::Attachments.ext_for_mime(mime)
+    filename = fallback_name
+    filename = fallback_name + "." + ext if ext != "" && !fallback_name.contains(".")
+    Std::Http::Upload.new(fallback_name, filename, mime, data)
+  end
+
+  def self.json_string(obj : Int, keys : Array(String)) : String
+    keys.each do |key|
+      if Std::Json.has(obj, key)
+        value = Std::Json.get(obj, key).value
+        return Std::Json.as_string(value) if Std::Json.is_string(value)
+      end
+    end
+    ""
+  end
+
+  def self.from_json_object(raw : String, field : String) : Std::Http::Upload
+    parsed = Std::Json.parse(raw)
+    return Std::Http::Upload.new unless parsed.ok?
+
+    return Std::Http::Upload.new unless Std::Json.is_object(parsed.value)
+
+    obj = parsed.value
+    filename = Mountain::Attachments.json_string(obj, ["filename", "name", "original_filename"])
+    ctype = Mountain::Attachments.json_string(obj, ["content_type", "mime", "type"])
+    data_value = Mountain::Attachments.json_string(obj, ["data", "base64", "content"])
+    return Std::Http::Upload.new if data_value == ""
+
+    if data_value.starts_with("data:")
+      up = Mountain::Attachments.decode_data_uri(data_value, field)
+      filename = up.filename if filename == ""
+      ctype = up.content_type if ctype == ""
+      return Std::Http::Upload.new(field, filename, ctype, up.data)
+    end
+
+    data = Std::Crypto.base64_decode(data_value)
+    if filename == ""
+      ext = Mountain::Attachments.ext_for_mime(ctype)
+      filename = ext == "" ? field : field + "." + ext
+    end
+    Std::Http::Upload.new(field, filename, ctype, data)
+  end
+
+  def self.extract(group : Mountain::ParameterGroup, name : String) : Std::Http::Upload
+    if group.has_file?(name)
+      part = group.file(name)
+      return part if part.filename != "" && part.data.length > 0
+    end
+    return Std::Http::Upload.new unless group.has?(name)
+
+    raw = group.get(name).strip
+    return Std::Http::Upload.new if raw == ""
+
+    return Mountain::Attachments.decode_data_uri(raw, name) if raw.starts_with("data:")
+
+    return Mountain::Attachments.from_json_object(raw, name) if raw.starts_with("{")
+
+    Std::Http::Upload.new
+  end
+end

@@ -76,6 +76,71 @@ module Mountain::ParameterGroup
     @params.has_file?(full_key(name))
   end
 
+  # Returns direct multipart file field names beneath this group.
+  def file_names : Array(String)
+    out : Array(String) = []
+    return out if @prefix == ""
+
+    prefix_bracket = @prefix + "["
+    @params.file_names.each do |full|
+      next unless full.starts_with(prefix_bracket)
+
+      rest = full.substring(prefix_bracket.length, full.length - prefix_bracket.length)
+      close = rest.index_of("]")
+      next if close <= 0
+
+      # Only direct fields belong to this group; nested groups walk their rows.
+      next if close + 1 < rest.length
+
+      key = rest.substring(0, close)
+      next unless key_allowed(key)
+
+      next if key == ""
+
+      found = false
+      out.each do |existing|
+        if existing == key
+          found = true
+          break
+        end
+      end
+      out.push(key) unless found
+    end
+    out
+  end
+
+  # Rails `marked_for_destruction?` for `_destroy` nested rows.
+  def destroy_param? : Bool
+    raw = get("_destroy").strip.downcase
+    raw == "1" || raw == "true" || raw == "on" || raw == "yes"
+  end
+
+  # Returns true when this group carries a nonblank scalar, attachment, or
+  # nested attribute group. Used by `reject_if: :all_blank`.
+  def content? : Bool
+    keys.each do |key|
+      next if key == "id" || key == "position" || key == "_destroy" || key == "type"
+
+      next if key == "created_at" || key == "updated_at"
+
+      next if key == "resourceable_type" || key == "resourceable_id"
+
+      if key.ends_with("_attributes")
+        groups(key).each do |row|
+          return true if row.content?
+        end
+      else
+        return true if has_file?(key)
+
+        return true if has?(key) && get(key).strip != ""
+      end
+    end
+    file_names.each do |name|
+      return true if name != ""
+    end
+    false
+  end
+
   # Returns nested parameter groups for an object/array attribute
   # (e.g. `faqs_attributes`), preserving submitted key order.
   def groups(name : String) : Array(Mountain::ParameterGroup)

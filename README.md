@@ -195,9 +195,11 @@ and type scope, including `dependent: :destroy`.
 
 `create`/`build`/`update`/`save` accept either a `Hash(String, String)` or a strong-params
 `Mountain::ParameterGroup`. ParameterGroup submissions assign permitted scalar
-columns present on the model and then call `save` (or `update`); form-only
-behavior such as nested attributes and uploads belongs in the application
-form/controller layer, not in the model; `Mountain::ParameterGroup` and Hash
+columns present on the model, call `save` (or `update`), then automatically
+persist `accepts_nested_attributes_for` associations and `has_one_attached`
+uploads. Both multipart form fields and JSON values (data URIs or
+`{"filename","content_type","data"}` base64 objects) are accepted; nested rows
+support `_destroy` and `reject_if: :all_blank`. `Mountain::ParameterGroup` and Hash
 overloads coexist through Stone's method
 overloading. Strong parameters live in controllers, Rails-style:
 `params.require("article").permit_group([...], [nested keys])` returns a filtered

@@ -373,6 +373,58 @@ module OrmStiPen
   end
 end
 
+module OrmNestedChild
+  include Mountain::Record
+  table "orm_nested_children"
+
+  id : Int = 0
+  parent_id : Int = 0
+  label : String = ""
+  position : Int = 0
+end
+
+module OrmNestedParent
+  include Mountain::Record
+  table "orm_nested_parents"
+  has_many :children, class_name: "OrmNestedChild", foreign_key: "parent_id", dependent: :destroy
+  accepts_nested_attributes_for :children, allow_destroy: true
+
+  id : Int = 0
+  name : String = ""
+end
+
+module OrmAssetFile
+  include Mountain::Record
+  table "orm_asset_files"
+
+  id : Int = 0
+  asset_id : Int = 0
+  name : String = ""
+  filename : String = ""
+  content_type : String = ""
+  byte_size : Int = 0
+end
+
+module OrmAsset
+  include Mountain::Record
+  table "orm_assets"
+  has_one_attached :file
+
+  id : Int = 0
+  name : String = ""
+
+  def __orm_store_attachment(name : String, upload : Std::Http::Upload) : Bool
+    return false if @id <= 0 || upload.filename == ""
+
+    sql = "insert into orm_asset_files (asset_id, name, filename, content_type, byte_size) values ("
+    sql = sql + Mountain::ORM.sql_int(@id) + ", " + Mountain::ORM.sql_value(name) + ", "
+    sql = sql + Mountain::ORM.sql_value(upload.filename) + ", "
+    sql = sql + Mountain::ORM.sql_value(upload.content_type) + ", "
+    sql = sql + Mountain::ORM.sql_int(upload.data.length) + ")"
+    Mountain::ORM.exec(sql)
+  end
+end
+
 module CallbackProbeController
   include Mountain::Controller
 
@@ -1525,6 +1577,35 @@ app.post("/orm-params") do |ctx|
     reloaded = OrmUser.find(fresh.id)
     safe = reloaded.id == fresh.id && reloaded.created_at != "hack"
     ctx.text("created=#{created}|create=#{via_create}|updated=#{updated}|name=#{reloaded.name}|email=#{reloaded.email}|safe=#{safe}")
+  end
+end
+
+app.post("/orm-nested") do |ctx|
+  handle = Std::Sqlite.open(root + "/mvc.db")
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    Mountain::ORM.exec("delete from orm_nested_children")
+    Mountain::ORM.exec("delete from orm_nested_parents")
+    Mountain::ORM.exec("delete from orm_asset_files")
+    Mountain::ORM.exec("delete from orm_assets")
+    parent_group = ctx.params.require("parent").permit_group(
+    ["name", "children_attributes"], ["id", "label", "position", "_destroy"])
+    parent = OrmNestedParent.new
+    parent_ok = parent.save(parent_group)
+    asset_group = ctx.params.require("asset").permit_group(["name", "file"], [])
+    asset = OrmAsset.new
+    asset_ok = asset.save(asset_group)
+    children = parent.children.order("position asc, id asc").to_a
+    labels = ""
+    children.each do |child|
+      labels = labels + child.label + ";"
+    end
+    files = OrmAssetFile.where("asset_id = " + Mountain::ORM.sql_int(asset.id), "id asc", 0, 0).to_a
+    file_info = ""
+    file_info = files[0].name + ":" + files[0].filename + ":#{files[0].byte_size}" if files.length > 0
+    ctx.text("saved=#{parent_ok}|parent=#{parent.name}|children=#{children.length}|labels=#{labels}|asset=#{asset_ok}|files=#{files.length}|file=#{file_info}")
+  else
+    ctx.text("db-error")
   end
 end
 

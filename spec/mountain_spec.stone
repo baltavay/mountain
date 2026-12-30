@@ -25,6 +25,10 @@ describe "mountain" do
     sql = sql + "create table orm_accounts (id integer primary key, email_address text, password_digest text, created_at text, updated_at text);"
     sql = sql + "create table orm_thing_defaults (id integer primary key, title text);"
     sql = sql + "create table orm_sti_items (id integer primary key, type text, name text);"
+    sql = sql + "create table orm_nested_parents (id integer primary key, name text);"
+    sql = sql + "create table orm_nested_children (id integer primary key, parent_id integer, label text, position integer);"
+    sql = sql + "create table orm_assets (id integer primary key, name text);"
+    sql = sql + "create table orm_asset_files (id integer primary key, asset_id integer, name text, filename text, content_type text, byte_size integer);"
     sql = sql + "create table cache_probes (id integer primary key, name text); insert into cache_probes (id, name) values (1, 'one');"
     sql = sql + "create table cache_others (id integer primary key, name text); insert into cache_others (id, name) values (1, 'other');"
     rdb = MountainSpecHelper.run("sqlite3 " + MountainSpecHelper.quote(tmp + "/mvc.db") + " \"" + sql + "\"")
@@ -755,6 +759,17 @@ describe "mountain" do
   it "persists ParameterGroup attributes through generic ORM methods" do
     r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'user[id]=999&user[created_at]=hack&user[email]=Param%40Example.com&user[name]=Param&update[id]=123&update[name]=Updated' " + MountainSpecHelper.quote(state.base + "/orm-params"))
     expect(r.output).to eq("created=true|create=true|updated=true|name=Updated|email=param@example.com|safe=true")
+  end
+
+  it "persists nested associations and has_one_attached files from form and JSON params" do
+    probe = state.tmp + "/probe.txt"
+    MountainSpecHelper.write(probe, "hello")
+    form = MountainSpecHelper.run("curl -s --max-time 5 -X POST -F 'parent[name]=FormParent' -F 'parent[children_attributes][0][label]=One' -F 'parent[children_attributes][0][position]=1' -F 'parent[children_attributes][1][label]=Two' -F 'parent[children_attributes][1][position]=2' -F 'asset[name]=FormAsset' -F 'asset[file]=@" + probe + ";filename=probe.txt' " + MountainSpecHelper.quote(state.base + "/orm-nested"))
+    expect(form.output).to eq("saved=true|parent=FormParent|children=2|labels=One;Two;|asset=true|files=1|file=file:probe.txt:5")
+    json_path = state.tmp + "/nested.json"
+    MountainSpecHelper.write(json_path, "{\"parent\":{\"name\":\"JsonParent\",\"children_attributes\":[{\"label\":\"First\",\"position\":\"1\"},{\"label\":\"Second\",\"position\":\"2\"}]},\"asset\":{\"name\":\"JsonAsset\",\"file\":\"data:text/plain;base64,aGVsbG8=\"}}")
+    json = MountainSpecHelper.run("curl -s --max-time 5 -X POST -H 'Content-Type: application/json' --data-binary @" + json_path + " " + MountainSpecHelper.quote(state.base + "/orm-nested"))
+    expect(json.output).to eq("saved=true|parent=JsonParent|children=2|labels=First;Second;|asset=true|files=1|file=file:file.txt:5")
   end
 
   it "filters scalar and nested ParameterGroup permits" do

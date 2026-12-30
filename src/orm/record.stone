@@ -124,9 +124,36 @@ module Mountain::Record
   end
 
   # ---- ParameterGroup (strong params) persistence ----
-  # Assigns the permitted scalar columns present on the model, then saves.
-  # Form-only behavior (nested attributes, uploads, slugs) belongs in the
-  # application form/controller layer, not in the model.
+  # Assigns permitted scalar columns, saves the record, then persists declared
+  # `has_one_attached` files and `accepts_nested_attributes_for` associations.
+
+  def __orm_record_type_name : String
+    ""
+  end
+
+  def __orm_attachment_names : Array(String)
+    out : Array(String) = []
+    out
+  end
+
+  def __orm_save_nested_attributes(group : Mountain::ParameterGroup) : Bool
+    true
+  end
+
+  def __orm_store_attachment(name : String, upload : Std::Http::Upload) : Bool
+    false
+  end
+
+  def __orm_save_attachments(group : Mountain::ParameterGroup) : Bool
+    ok = true
+    __orm_attachment_names.each do |name|
+      upload = Mountain::Attachments.extract(group, name)
+      next if upload.filename == "" || upload.data.length == 0
+
+      ok = false if __orm_store_attachment(name, upload) == false
+    end
+    ok
+  end
 
   def form_params_attributes(group : Mountain::ParameterGroup) : Hash(String, String)
     out : Hash(String, String) = {}
@@ -142,7 +169,13 @@ module Mountain::Record
   def save(group : Mountain::ParameterGroup) : Bool
     attrs = form_params_attributes(group)
     assign_attributes(attrs) unless attrs.size == 0
-    save
+    ok = save
+    return false unless ok
+
+    ok = __orm_save_attachments(group)
+    return false unless ok
+
+    __orm_save_nested_attributes(group)
   end
 
   def destroy : Bool
