@@ -153,7 +153,7 @@ the schema or for non-column model state. A method with the same name as a
 column shadows the generated getter (use `@column` inside the model for the raw
 stored value).
 
-`create`/`build`/`update` accept either a `Hash(String, String)` or a strong-params
+`create`/`build`/`update`/`save` accept either a `Hash(String, String)` or a strong-params
 `Mountain::ParameterGroup`. ParameterGroup submissions use the generic column
 assignment plus model hooks (`validate_form_params`, `prepare_form_params`,
 `apply_form_params`, `cleanup_form_params`) for nested attributes and uploads;

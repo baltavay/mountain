@@ -1487,13 +1487,15 @@ app.post("/orm-params") do |ctx|
     Mountain::ORM.configure(res.value)
     Mountain::ORM.exec("create table orm_users (id integer primary key, email text, name text, nickname text, active integer, score real, code text, posts_count integer, created_at text, updated_at text)")
     user_group = ctx.params.require("user").permit_group(["email", "name"], [])
-    u = OrmUser.create(user_group)
-    created = u.persisted? && u.id > 0 && u.id != 999 && u.email == "param@example.com" && u.name == "Param"
+    fresh = OrmUser.new()
+    saved = fresh.save(user_group)
+    created = saved && fresh.persisted? && fresh.id > 0 && fresh.id != 999 && fresh.email == "param@example.com" && fresh.name == "Param"
+    via_create = OrmUser.create(user_group).persisted?
     update_group = ctx.params.require("update").permit_group(["email", "name"], [])
-    updated = u.update(update_group)
-    reloaded = OrmUser.find(u.id)
-    safe = reloaded.id == u.id && reloaded.created_at != "hack"
-    ctx.text("created=#{created}|updated=#{updated}|name=#{reloaded.name}|email=#{reloaded.email}|safe=#{safe}")
+    updated = fresh.update(update_group)
+    reloaded = OrmUser.find(fresh.id)
+    safe = reloaded.id == fresh.id && reloaded.created_at != "hack"
+    ctx.text("created=#{created}|create=#{via_create}|updated=#{updated}|name=#{reloaded.name}|email=#{reloaded.email}|safe=#{safe}")
   end
 end
 

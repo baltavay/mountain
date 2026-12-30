@@ -106,7 +106,7 @@ module Mountain::Record
   end
 
   def update(group : Mountain::ParameterGroup) : Bool
-    update_from_params(group)
+    save(group)
   end
 
   def update_attributes(attrs : Hash(String, String)) : Bool
@@ -153,7 +153,7 @@ module Mountain::Record
 
   # Assigns scalar params, saves, then runs model form hooks for nested
   # attributes/uploads. Response-visible failures roll back via model hooks.
-  def save_from_params(group : Mountain::ParameterGroup) : Bool
+  def save(group : Mountain::ParameterGroup) : Bool
     creating = new_record?
     return false unless validate_form_params(group, creating)
     attrs = form_params_attributes(group, creating)
@@ -165,10 +165,6 @@ module Mountain::Record
     end
     cleanup_form_params(group, creating) unless ok
     ok
-  end
-
-  def update_from_params(group : Mountain::ParameterGroup) : Bool
-    save_from_params(group)
   end
 
   def destroy : Bool
