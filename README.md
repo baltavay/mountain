@@ -137,7 +137,9 @@ end
 ```
 
 ```stone
-Article.create(title: "Hello")
+Article.create({"title" => "Hello"})
+Article.create(params.require("article"))
+article.update(params.require("article"))
 Article.published.order("created_at desc").limit(10).to_a
 Article.find(1).comments.where("approved = 1").count
 ```
@@ -149,6 +151,13 @@ override, and explicit field declarations remain available for tables not in
 the schema or for non-column model state. A method with the same name as a
 column shadows the generated getter (use `@column` inside the model for the raw
 stored value).
+
+`create`/`build`/`update` accept either a `Hash(String, String)` or a strong-params
+`Mountain::ParameterGroup`. ParameterGroup submissions use the generic column
+assignment plus model hooks (`validate_form_params`, `prepare_form_params`,
+`apply_form_params`, `cleanup_form_params`) for nested attributes and uploads;
+`Mountain::ParameterGroup` and Hash overloads coexist through Stone's method
+overloading.
 
 ## Migrations and schema
 

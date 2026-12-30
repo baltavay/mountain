@@ -105,6 +105,10 @@ module Mountain::Record
     save()
   end
 
+  def update(group : Mountain::ParameterGroup) : Bool
+    update_from_params(group)
+  end
+
   def update_attributes(attrs : Hash(String, String)) : Bool
     assign_attributes(attrs)
     save()

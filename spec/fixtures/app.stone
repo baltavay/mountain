@@ -1486,9 +1486,9 @@ app.post("/orm-params") do |ctx|
   else
     Mountain::ORM.configure(res.value)
     Mountain::ORM.exec("create table orm_users (id integer primary key, email text, name text, nickname text, active integer, score real, code text, posts_count integer, created_at text, updated_at text)")
-    u = OrmUser.create_from_params(ctx.params.require("user"))
+    u = OrmUser.create(ctx.params.require("user"))
     created = u.persisted? && u.id > 0 && u.email == "param@example.com" && u.name == "Param"
-    updated = u.update_from_params(ctx.params.require("update"))
+    updated = u.update(ctx.params.require("update"))
     reloaded = OrmUser.find(u.id)
     ctx.text("created=#{created}|updated=#{updated}|name=#{reloaded.name}|email=#{reloaded.email}")
   end
