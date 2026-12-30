@@ -114,6 +114,69 @@ module Mountain::Record
     __orm_assign_attributes(attrs)
   end
 
+  # ---- ParameterGroup (strong params) persistence ----
+  #
+  # Scalar columns are assigned generically; nested attributes and attachments
+  # are handled by model hooks, matching Rails' accepts_nested_attributes_for
+  # and ActiveStorage callbacks.
+
+  def form_params_immutable(creating : Bool) : String
+    if creating
+      "id,created_at,updated_at"
+    else
+      "id,created_at,updated_at,type"
+    end
+  end
+
+  def validate_form_params(group : Mountain::ParameterGroup, creating : Bool) : Bool
+    true
+  end
+
+  def prepare_form_params(group : Mountain::ParameterGroup,
+    attrs : Hash(String, String), creating : Bool) : Hash(String, String)
+    attrs
+  end
+
+  def apply_form_params(group : Mountain::ParameterGroup, creating : Bool) : Bool
+    true
+  end
+
+  def cleanup_form_params(group : Mountain::ParameterGroup, creating : Bool)
+  end
+
+  def form_params_attributes(group : Mountain::ParameterGroup,
+    creating : Bool) : Hash(String, String)
+    out : Hash(String, String) = {}
+    columns = attributes()
+    immutable = "," + form_params_immutable(creating) + ","
+    group.keys.each do |key|
+      next unless columns.has?(key)
+      next if immutable.contains("," + key + ",")
+      out[key] = group.get(key)
+    end
+    out
+  end
+
+  # Assigns scalar params, saves, then runs model form hooks for nested
+  # attributes/uploads. Response-visible failures roll back via model hooks.
+  def save_from_params(group : Mountain::ParameterGroup) : Bool
+    creating = new_record?
+    return false unless validate_form_params(group, creating)
+    attrs = form_params_attributes(group, creating)
+    attrs = prepare_form_params(group, attrs, creating)
+    assign_attributes(attrs) unless attrs.size == 0
+    ok = save()
+    if ok
+      ok = apply_form_params(group, creating)
+    end
+    cleanup_form_params(group, creating) unless ok
+    ok
+  end
+
+  def update_from_params(group : Mountain::ParameterGroup) : Bool
+    save_from_params(group)
+  end
+
   def destroy : Bool
     return false unless persisted?
     return false unless __orm_before_destroy()

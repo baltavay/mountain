@@ -746,7 +746,13 @@ describe "mountain" do
     MountainSpecHelper.rm_rf(tmp)
   end
 
+  it "persists ParameterGroup attributes through generic ORM methods" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 -X POST -d 'user[email]=Param%40Example.com&user[name]=Param&update[name]=Updated' " + MountainSpecHelper.quote(state.base + "/orm-params"))
+    expect(r.output).to eq("created=true|updated=true|name=Updated|email=param@example.com")
+  end
+
   it "keeps generated schema columns read-only in ORM writes" do
+
     tmp = MountainSpecHelper.tmpdir
     app_root = tmp + "/generated_model_app"
     MountainSpecHelper.mkdirs(app_root + "/db")

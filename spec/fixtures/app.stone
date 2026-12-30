@@ -1477,7 +1477,25 @@ app.get("/schema-features") do |ctx|
   end
 end
 
+app.post("/orm-params") do |ctx|
+  path = root + "/orm_params.db"
+  Std::Fs.run("rm -f " + path)
+  res = Std::Sqlite.open(path)
+  if res.err?
+    ctx.text("db-error")
+  else
+    Mountain::ORM.configure(res.value)
+    Mountain::ORM.exec("create table orm_users (id integer primary key, email text, name text, nickname text, active integer, score real, code text, posts_count integer, created_at text, updated_at text)")
+    u = OrmUser.create_from_params(ctx.params.require("user"))
+    created = u.persisted? && u.id > 0 && u.email == "param@example.com" && u.name == "Param"
+    updated = u.update_from_params(ctx.params.require("update"))
+    reloaded = OrmUser.find(u.id)
+    ctx.text("created=#{created}|updated=#{updated}|name=#{reloaded.name}|email=#{reloaded.email}")
+  end
+end
+
 app.get("/schema-rebuild-check") do |ctx|
+
   live_handle = Std::Sqlite.open(root + "/mvc.db")
   Mountain::ORM.configure(live_handle.value)
   rebuilt_path = root + "/rebuilt_schema.stone"
