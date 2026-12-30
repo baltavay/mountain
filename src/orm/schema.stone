@@ -156,13 +156,14 @@ module Mountain::Schema
   end
 
   def self.add_index(table : String, columns : String, unique : Bool = false,
-    name : String = "", if_not_exists : Bool = true) : Bool
+    name : String = "", if_not_exists : Bool = true, where : String = "") : Bool
     idx_name = name == "" ? Mountain::Schema.index_name(table, columns) : name
     sql = "create "
     sql = sql + "unique " if unique
     sql = sql + "index "
     sql = sql + "if not exists " if if_not_exists
     sql = sql + Mountain::ORM.quote_ident(idx_name) + " on " + Mountain::ORM.quote_ident(table) + " (" + Mountain::Schema.quoted_columns_sql(columns) + ")"
+    sql = sql + " where " + where if where.strip != ""
     Mountain::ORM.exec_value(sql)
     true
   end
@@ -372,11 +373,12 @@ module Mountain::Schema::Table
     self.datetime("updated_at", null)
   end
 
-  def index(columns : String, unique : Bool = false, name : String = "")
+  def index(columns : String, unique : Bool = false, name : String = "", where : String = "")
     idx_name = name == "" ? Mountain::Schema.index_name(@table_name, columns) : name
     sql = "create "
     sql = sql + "unique " if unique
     sql = sql + "index if not exists " + Mountain::ORM.quote_ident(idx_name) + " on " + Mountain::ORM.quote_ident(@table_name) + " (" + Mountain::Schema.quoted_columns_sql(columns) + ")"
+    sql = sql + " where " + where if where.strip != ""
     @after_statements.push(sql)
   end
 
@@ -509,18 +511,18 @@ module Mountain::Schema::DSL
   end
 
   def add_index(table : String, columns : String, unique : Bool = false,
-    name : String = "", if_not_exists : Bool = true) : Bool
+    name : String = "", if_not_exists : Bool = true, where : String = "") : Bool
     if @reversing
       return Mountain::Schema.remove_index(table, columns, name, true)
     end
-    Mountain::Schema.add_index(table, columns, unique, name, if_not_exists)
+    Mountain::Schema.add_index(table, columns, unique, name, if_not_exists, where)
   end
 
   def remove_index(table : String, columns : String = "",
     name : String = "", if_exists : Bool = true,
-    unique : Bool = false) : Bool
+    unique : Bool = false, where : String = "") : Bool
     if @reversing
-      return Mountain::Schema.add_index(table, columns, unique, name, false)
+      return Mountain::Schema.add_index(table, columns, unique, name, false, where)
     end
     Mountain::Schema.remove_index(table, columns, name, if_exists)
   end

@@ -1435,13 +1435,15 @@ app.get("/schema-dump") do |ctx|
   if handle.ok?
     Mountain::ORM.configure(handle.value)
     migrated = Mountain::Migrator.migrate()
+    Mountain::Schema.add_index("migration_demos", "name", true, "index_migration_demos_partial", true, "name <> ''")
     schema_path = root + "/dumped_schema.stone"
     dumped = Mountain::SchemaDumper.dump(schema_path)
     content = Std::Fs.read(schema_path)
     dump_ok = migrated && dumped && content.contains("Mountain::Schema.define") && content.contains("migration_demos") && content.contains("version: \"20261223000099\"")
+    partial_ok = content.contains("where: \"name <> ''\"") && Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'index' and name = 'index_migration_demos_partial' and sql like '% where %'") == 1
     load_ok = Mountain::SchemaDumper.load()
     loaded = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'schema_loaded_items'") == 1
-    ctx.text("dump=#{dump_ok}|load=#{load_ok}/#{loaded}")
+    ctx.text("dump=#{dump_ok}|partial=#{partial_ok}|load=#{load_ok}/#{loaded}")
   else
     ctx.text("db-error")
   end

@@ -288,6 +288,26 @@ module Mountain::SchemaDumper
     out
   end
 
+  # Returns the WHERE predicate of a partial index, or "" for a full index.
+  def self.index_where(index_name : String) : String
+    r = Mountain::ORM.query("select sql from sqlite_master where type = 'index' and name = " + Mountain::ORM.sql_value(index_name))
+    return "" if Mountain::DB.rows(r) <= 0
+
+    sql = Mountain::DB.get(r, 0, 0)
+    low = sql.downcase
+    low = Mountain::Strings.replace_all(low, "\n", " ")
+    low = Mountain::Strings.replace_all(low, "\r", " ")
+    low = Mountain::Strings.replace_all(low, "\t", " ")
+    pos = low.index_of(" where ")
+    return "" if pos < 0
+
+    out = sql.substring(pos + 7, sql.length - pos - 7).strip
+    if out.ends_with(";")
+      out = out.substring(0, out.length - 1).strip
+    end
+    out
+  end
+
   def self.dump_table(out : String, table : String) : String
     info = Mountain::ORM.query("pragma table_info(" + Mountain::ORM.quote_ident(table) + ")")
     rows = Mountain::DB.rows(info)
@@ -360,7 +380,7 @@ module Mountain::SchemaDumper
       uniq = Mountain::DB.geti(idx, ii, 2) != 0
       origin = Mountain::DB.get(idx, ii, 3)
       partial = Mountain::DB.geti(idx, ii, 4) != 0
-      if origin != "pk" && !partial
+      if origin != "pk"
         cols = Mountain::SchemaDumper.index_columns(idx_name)
         if cols != ""
           out_name = idx_name
@@ -368,6 +388,12 @@ module Mountain::SchemaDumper
             out_name = Mountain::Schema.index_name(table, cols)
           end
           line = "  add_index " + Mountain::SchemaDumper.stone_string(table) + ", " + Mountain::SchemaDumper.stone_string(cols) + ", unique: " + (uniq ? "true" : "false") + ", name: " + Mountain::SchemaDumper.stone_string(out_name)
+          if partial
+            predicate = Mountain::SchemaDumper.index_where(idx_name)
+            if predicate != ""
+              line = line + ", where: " + Mountain::SchemaDumper.stone_string(predicate)
+            end
+          end
           out = out + line + "\n"
         end
       end

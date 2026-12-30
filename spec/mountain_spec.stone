@@ -593,7 +593,7 @@ describe "mountain" do
 
   it "dumps and loads Rails-like schema files" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/schema-dump"))
-    expect(r.output).to eq("dump=true|load=true/true")
+    expect(r.output).to eq("dump=true|partial=true|load=true/true")
   end
 
   it "runs rake-like tasks" do
