@@ -80,6 +80,6 @@ module Mountain::ValidationErrors
   end
 
   def to_s : String
-    full_messages_string()
+    full_messages_string
   end
 end

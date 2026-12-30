@@ -73,9 +73,7 @@ module Mountain::Params
       slash = rest.index_of("/")
       seg = rest
       seg = rest.substring(0, slash) if slash >= 0
-      if seg != ""
-        segs.push(decode ? Std::Url.decode(seg) : seg)
-      end
+      segs.push(decode ? Std::Url.decode(seg) : seg) if seg != ""
       break if slash < 0
 
       step = slash + 1
@@ -238,6 +236,7 @@ module Mountain::Params
   # Copies all top-level entries from object `src` into object `dst`.
   def self.copy_object(dst : Int, src : Int)
     return if src == 0 || !Std::Json.is_object(src) || !Std::Json.is_object(dst)
+
     i = 0
     n = Std::Json.object_len(src)
     while i < n
@@ -251,7 +250,9 @@ module Mountain::Params
   # Shallow-merges two parameter objects, with `over` winning on top-level keys.
   def self.merge_objects(base : Int, over : Int) : Int
     return over if base == 0 && over != 0
+
     return base if over == 0 && base != 0
+
     out = Std::Json.object_new
     Mountain::Params.copy_object(out, base) if base != 0
     Mountain::Params.copy_object(out, over) if over != 0
@@ -264,6 +265,7 @@ module Mountain::Params
   def self.split_param_key(key : String) : Array(String)
     parts : Array(String) = []
     return parts if key == ""
+
     len = key.length
     first = -1
     i = 0
@@ -278,14 +280,11 @@ module Mountain::Params
       parts.push(key)
       return parts
     end
-    if first > 0
-      parts.push(key.substring(0, first))
-    end
+    parts.push(key.substring(0, first)) if first > 0
     i = first
     while i < len
-      if key.byte_at(i) != 91
-        break
-      end
+      break if key.byte_at(i) != 91
+
       j = i + 1
       close = -1
       while j < len
@@ -296,6 +295,7 @@ module Mountain::Params
         j = j + 1
       end
       break if close < 0
+
       parts.push(key.substring(i + 1, close - i - 1))
       i = close + 1
     end
@@ -316,12 +316,11 @@ module Mountain::Params
   # Inserts a JSON value into an object by nested path segments.
   def self.insert_nested_object(obj : Int, parts : Array(String), idx : Int, value : Int)
     return if idx >= parts.length
+
     key = parts[idx]
     if idx == parts.length - 1
       # A lone empty segment (`tags[]`) appends to an array stored by its parent.
-      if key != ""
-        Std::Json.object_set(obj, key, value)
-      end
+      Std::Json.object_set(obj, key, value) if key != ""
       return
     end
     next_key = parts[idx + 1]
@@ -348,15 +347,19 @@ module Mountain::Params
   # Looks up a nested JSON node by parsed key segments.
   def self.lookup_segments(node : Int, parts : Array(String), idx : Int) : Int
     return 0 if node == 0 || idx >= parts.length
+
     seg = parts[idx]
-    if Std::Json.is_array(node)
-      return 0
-    end
+    return 0 if Std::Json.is_array(node)
+
     return 0 unless Std::Json.is_object(node)
+
     return 0 if seg == ""
+
     child = Std::Json.lookup(node, seg)
     return 0 if child == 0
+
     return child if idx == parts.length - 1
+
     Mountain::Params.lookup_segments(child, parts, idx + 1)
   end
 
@@ -364,6 +367,7 @@ module Mountain::Params
   def self.lookup_nested(root : Int, key : String) : Int
     parts = Mountain::Params.split_param_key(key)
     return 0 if parts.length == 0
+
     Mountain::Params.lookup_segments(root, parts, 0)
   end
 
@@ -371,6 +375,7 @@ module Mountain::Params
   def self.insert_nested(obj : Int, key : String, value : String)
     parts = Mountain::Params.split_param_key(key)
     return if parts.length == 0
+
     Mountain::Params.insert_nested_object(obj, parts, 0, Std::Json.from_string(value))
   end
 
@@ -415,18 +420,20 @@ module Mountain::Params
   # are wrapped under `_json`, matching Rails' parameter wrapping.
   def self.parse_json_body(body : String, content_type : String) : Int
     return 0 if body.strip == ""
+
     ct = content_type.downcase
     semi = ct.index_of(";")
     ct = ct.substring(0, semi) if semi >= 0
     ct = ct.strip
     is_json = ct == "application/json" || ct.ends_with("+json")
     return 0 unless is_json
+
     res = Std::Json.parse(body)
     return 0 unless res.ok?
+
     v = res.value
-    if Std::Json.is_object(v)
-      return v
-    end
+    return v if Std::Json.is_object(v)
+
     if Std::Json.is_array(v)
       out = Std::Json.object_new
       Std::Json.object_set(out, "_json", v)
@@ -441,14 +448,17 @@ module Mountain::Params
     if ct.starts_with("application/json") || ct.ends_with("+json") || ct.contains("+json")
       parsed = ctx.json_body_params
       return parsed if parsed != 0
+
       return Std::Json.object_new
     end
     if ct.starts_with("application/x-www-form-urlencoded")
       return Mountain::Params.parse_nested_query(ctx.body) if ctx.body.length > 0
+
       return Std::Json.object_new
     end
     if ct.starts_with("multipart/form-data")
       return Mountain::Params.parse_nested_fields(ctx.form_params) if ctx.form_params.length > 0
+
       return Std::Json.object_new
     end
     # JSON requests sometimes omit the content type only for empty bodies; do

@@ -15,6 +15,7 @@ module Mountain::ParameterGroup
   # Returns true when `name` is allowed by this strong-parameter view.
   def key_allowed(name : String) : Bool
     return true unless @restricted
+
     @allowed.each do |allowed_name|
       return true if allowed_name == name
     end
@@ -35,7 +36,9 @@ module Mountain::ParameterGroup
 
   def raw_child(name : String) : Int
     return 0 if @node == 0 || !Std::Json.is_object(@node)
+
     return 0 if name == ""
+
     return 0 unless key_allowed(name)
 
     Std::Json.lookup(@node, name)
@@ -62,12 +65,14 @@ module Mountain::ParameterGroup
   # Returns the multipart file uploaded under `name`.
   def file(name : String) : Std::Http::Upload
     return Std::Http::Upload.new unless key_allowed(name)
+
     @params.file(full_key(name))
   end
 
   # Returns true when `name` has a non-empty multipart file upload.
   def has_file?(name : String) : Bool
     return false unless key_allowed(name)
+
     @params.has_file?(full_key(name))
   end
 
@@ -77,6 +82,7 @@ module Mountain::ParameterGroup
     out = Array(Mountain::ParameterGroup).new
     child = raw_child(name)
     return out if child == 0
+
     if Std::Json.is_object(child)
       i = 0
       n = Std::Json.object_len(child)
@@ -84,7 +90,7 @@ module Mountain::ParameterGroup
         key = Std::Json.object_key(child, i)
         value = Std::Json.object_value(child, i)
         out.push(Mountain::ParameterGroup.new(@params, full_key(name) + "[" + key + "]",
-          value, @nested_allowed, @nested_allowed, @restricted))
+        value, @nested_allowed, @nested_allowed, @restricted))
         i = i + 1
       end
     elsif Std::Json.is_array(child)
@@ -93,8 +99,8 @@ module Mountain::ParameterGroup
       while i < n
         value = Std::Json.array_get(child, i)
         out.push(Mountain::ParameterGroup.new(@params,
-          full_key(name) + "[" + Mountain::ORM.sql_int(i) + "]",
-          value, @nested_allowed, @nested_allowed, @restricted))
+        full_key(name) + "[" + Mountain::ORM.sql_int(i) + "]",
+        value, @nested_allowed, @nested_allowed, @restricted))
         i = i + 1
       end
     end
@@ -111,9 +117,8 @@ module Mountain::ParameterGroup
   # Rails 8 style required scalar parameter inside a nested group.
   def expect(name : Symbol) : String
     key = name.to_s
-    unless has?(key)
-      raise "Missing parameter '" + full_key(key) + "'"
-    end
+    raise "Missing parameter '" + full_key(key) + "'" unless has?(key)
+
     get(key)
   end
 
@@ -132,14 +137,16 @@ module Mountain::ParameterGroup
   def get_bool(name : String, fallback : Bool = false) : Bool
     raw = get(name).strip.downcase
     return true if raw == "true" || raw == "1" || raw == "on" || raw == "yes"
+
     return false if raw == "false" || raw == "0" || raw == "off" || raw == "no"
+
     fallback
   end
 
   # Returns a nested parameter group.
   def group(name : String) : Mountain::ParameterGroup
     Mountain::ParameterGroup.new(@params, full_key(name), raw_child(name),
-      @nested_allowed, @nested_allowed, @restricted)
+    @nested_allowed, @nested_allowed, @restricted)
   end
 
   # Returns every value for a repeated or array parameter in this group.
@@ -147,6 +154,7 @@ module Mountain::ParameterGroup
     v = raw_child(name)
     out : Array(String) = []
     return out if v == 0
+
     if Std::Json.is_array(v)
       i = 0
       n = Std::Json.array_len(v)

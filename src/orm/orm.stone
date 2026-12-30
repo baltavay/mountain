@@ -1,5 +1,4 @@
 # ActiveRecord-style ORM runtime helpers for Mountain::Record models.
-#
 # Models include `Mountain::Record` and declare typed fields; the Stone
 # compiler injects per-model hooks (row loading, column metadata, persistence)
 # while this module owns connection handling, SQL building and conversions.
@@ -13,7 +12,7 @@ module Mountain::ORM
       handle = configured.value.to_i
       return handle if handle > 0
     end
-    Std::App.db()
+    Std::App.db
   end
 
   def self.configure(handle : Int)
@@ -27,11 +26,12 @@ module Mountain::ORM
   def self.db : Int
     handle = Mountain::ORM.connection
     panic("Mountain::ORM: no database connection configured") if handle <= 0
+
     handle
   end
 
   def self.query(sql : String) : Int
-    result = Std::Sqlite.query(Mountain::ORM.db(), sql)
+    result = Std::Sqlite.query(Mountain::ORM.db, sql)
     if result.ok?
       Mountain::Cache.track_sql(sql)
       return result.value
@@ -40,14 +40,14 @@ module Mountain::ORM
   end
 
   def self.exec(sql : String) : Bool
-    result = Std::Sqlite.exec(Mountain::ORM.db(), sql)
+    result = Std::Sqlite.exec(Mountain::ORM.db, sql)
     ok = result.ok?
     Mountain::Cache.after_write_sql(sql) if ok
     ok
   end
 
   def self.exec_value(sql : String) : Int
-    result = Std::Sqlite.exec(Mountain::ORM.db(), sql)
+    result = Std::Sqlite.exec(Mountain::ORM.db, sql)
     if result.ok?
       Mountain::Cache.after_write_sql(sql)
       return result.value
@@ -56,7 +56,7 @@ module Mountain::ORM
   end
 
   def self.scalar_int(sql : String) : Int
-    Mountain::DB.scalar_int(Mountain::ORM.db(), sql)
+    Mountain::DB.scalar_int(Mountain::ORM.db, sql)
   end
 
   def self.quote_ident(name : String) : String
@@ -100,12 +100,11 @@ module Mountain::ORM
 
   def self.str_to_float(value : String) : Float
     return 0.0 if value.strip == ""
+
     parsed = Std::Json.parse(value.strip)
     if parsed.ok?
       node = parsed.value
-      if Std::Json.is_float(node) || Std::Json.is_int(node)
-        return Std::Json.as_float(node)
-      end
+      return Std::Json.as_float(node) if Std::Json.is_float(node) || Std::Json.is_int(node)
     end
     0.0
   end
@@ -115,7 +114,7 @@ module Mountain::ORM
   end
 
   def self.now_string : String
-    Mountain::DB.scalar(Mountain::ORM.db(), "select strftime('%Y-%m-%d %H:%M:%f','now')")
+    Mountain::DB.scalar(Mountain::ORM.db, "select strftime('%Y-%m-%d %H:%M:%f','now')")
   end
 
   # Builds a SQL condition from a column => value hash. Column names are
@@ -123,17 +122,17 @@ module Mountain::ORM
   def self.reverse_order_part(part : String) : String
     p = part.strip
     return "" if p == ""
-    if p.ends_with(" desc")
-      return p.substring(0, p.length - 5).strip + " asc"
-    end
-    if p.ends_with(" asc")
-      return p.substring(0, p.length - 4).strip + " desc"
-    end
+
+    return p.substring(0, p.length - 5).strip + " asc" if p.ends_with(" desc")
+
+    return p.substring(0, p.length - 4).strip + " desc" if p.ends_with(" asc")
+
     p + " desc"
   end
 
   def self.reverse_order(order : String) : String
     return "id desc" if order.strip == ""
+
     out = ""
     rest = order
     guard = 0
@@ -160,7 +159,9 @@ module Mountain::ORM
     left = a.strip
     right = b.strip
     return right if left == "" || left == "1 = 1"
+
     return left if right == "" || right == "1 = 1"
+
     "(" + left + ") and (" + right + ")"
   end
 
@@ -176,17 +177,11 @@ module Mountain::ORM
   def self.select_sql(table : String, columns : String, conditions : String = "",
     order : String = "id asc", limit : Int = 0, offset : Int = 0) : String
     sql = "select " + columns + " from " + Mountain::ORM.quote_ident(table)
-    if conditions.strip != ""
-      sql = sql + " where " + conditions
-    end
-    if order.strip != ""
-      sql = sql + " order by " + order
-    end
+    sql = sql + " where " + conditions if conditions.strip != ""
+    sql = sql + " order by " + order if order.strip != ""
     if limit > 0
       sql = sql + " limit " + Mountain::ORM.int_to_str(limit)
-      if offset > 0
-        sql = sql + " offset " + Mountain::ORM.int_to_str(offset)
-      end
+      sql = sql + " offset " + Mountain::ORM.int_to_str(offset) if offset > 0
     elsif offset > 0
       sql = sql + " limit -1 offset " + Mountain::ORM.int_to_str(offset)
     end
@@ -200,9 +195,7 @@ module Mountain::ORM
 
   def self.count_records(table : String, conditions : String = "") : Int
     sql = "select count(*) from " + Mountain::ORM.quote_ident(table)
-    if conditions.strip != ""
-      sql = sql + " where " + conditions
-    end
+    sql = sql + " where " + conditions if conditions.strip != ""
     Mountain::ORM.scalar_int(sql)
   end
 
@@ -212,8 +205,10 @@ module Mountain::ORM
     vals = ""
     columns.each do |column|
       next unless attrs.has?(column)
+
       value = attrs[column]
       next if column == primary_key && (value == "0" || value == "")
+
       cols = cols + ", " if cols != ""
       vals = vals + ", " if vals != ""
       cols = cols + Mountain::ORM.quote_ident(column)
@@ -235,30 +230,31 @@ module Mountain::ORM
     attrs : Hash(String, String), primary_key : String, primary_value : Int,
     conditions : String = "") : Bool
     return false if primary_value <= 0
+
     sets = ""
     columns.each do |column|
       next if column == primary_key
+
       next unless attrs.has?(column)
+
       sets = sets + ", " if sets != ""
       sets = sets + Mountain::ORM.quote_ident(column) + " = " + Mountain::ORM.sql_value(attrs[column])
     end
     return false if sets == ""
+
     sql = "update " + Mountain::ORM.quote_ident(table) + " set " + sets + " where " + Mountain::ORM.quote_ident(primary_key) + " = " + Mountain::ORM.sql_int(primary_value)
     cond = conditions.strip
-    if cond != "" && cond != "1 = 1"
-      sql = sql + " and (" + cond + ")"
-    end
+    sql = sql + " and (" + cond + ")" if cond != "" && cond != "1 = 1"
     Mountain::ORM.exec(sql)
   end
 
   def self.delete_record(table : String, primary_key : String, primary_value : Int,
     conditions : String = "") : Bool
     return false if primary_value <= 0
+
     sql = "delete from " + Mountain::ORM.quote_ident(table) + " where " + Mountain::ORM.quote_ident(primary_key) + " = " + Mountain::ORM.sql_int(primary_value)
     cond = conditions.strip
-    if cond != "" && cond != "1 = 1"
-      sql = sql + " and (" + cond + ")"
-    end
+    sql = sql + " and (" + cond + ")" if cond != "" && cond != "1 = 1"
     Mountain::ORM.exec(sql)
   end
 end

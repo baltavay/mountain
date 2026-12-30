@@ -297,9 +297,8 @@ module Mountain::Context
     configured = @credentials.secret_key_base
     return configured if configured != ""
 
-    if Mountain::Environment.production?
-      panic("SECRET_KEY_BASE is not configured")
-    end
+    panic("SECRET_KEY_BASE is not configured") if Mountain::Environment.production?
+
     "mountain-development-secret"
   end
 

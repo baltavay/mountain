@@ -76,6 +76,7 @@ module Mountain::Strings
     end
     if v.starts_with("/")
       return fallback if v.starts_with("//") || v.starts_with("/\\")
+
       return v
     end
     low = v.downcase

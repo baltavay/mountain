@@ -1,13 +1,10 @@
 # Rails-style model/form validations.
-#
 # Include in a model or form object and declare rules at module level:
-#
 #   module Article
 #     include Mountain::Model
 #     validates :name, presence: true, length_max: 200
 #     validates :email, presence: true, email: true, if: proc { @send_email }
 #   end
-#
 # The object supplies field values through `read_validation_attribute`.
 # `Mountain::Form` implements that over its attributes hash.
 module Mountain::Validations
@@ -62,7 +59,6 @@ module Mountain::Validations
   end
 
   # Rails-like declarative validator.
-  #
   # Supported options: presence, absence, length_min, length_max,
   # email, phone, inclusion, confirmation, acceptance, if_condition,
   # unless_condition, message.
@@ -123,23 +119,23 @@ module Mountain::Validations
     end
     if email
       @validation_rules.push(proc do
-        if mountain_validation_enabled?(if_condition, unless_condition) && !mountain_valid_email?(read_validation_attribute(name))
-          @validation_errors.add(name, mountain_validation_message(message, "is invalid"))
-        end
+        enabled = mountain_validation_enabled?(if_condition, unless_condition)
+        invalid = !mountain_valid_email?(read_validation_attribute(name))
+        @validation_errors.add(name, mountain_validation_message(message, "is invalid")) if enabled && invalid
       end)
     end
     if phone
       @validation_rules.push(proc do
-        if mountain_validation_enabled?(if_condition, unless_condition) && !mountain_valid_phone?(read_validation_attribute(name))
-          @validation_errors.add(name, mountain_validation_message(message, "is invalid"))
-        end
+        enabled = mountain_validation_enabled?(if_condition, unless_condition)
+        invalid = !mountain_valid_phone?(read_validation_attribute(name))
+        @validation_errors.add(name, mountain_validation_message(message, "is invalid")) if enabled && invalid
       end)
     end
     if inclusion.length > 0
       @validation_rules.push(proc do
-        if mountain_validation_enabled?(if_condition, unless_condition) && !mountain_in_array?(inclusion, read_validation_attribute(name))
-          @validation_errors.add(name, mountain_validation_message(message, "is not included in the list"))
-        end
+        enabled = mountain_validation_enabled?(if_condition, unless_condition)
+        invalid = !mountain_in_array?(inclusion, read_validation_attribute(name))
+        @validation_errors.add(name, mountain_validation_message(message, "is not included in the list")) if enabled && invalid
       end)
     end
     if confirmation
@@ -173,9 +169,8 @@ module Mountain::Validations
     s = ""
     neg = n < 0
     v = neg ? -n : n
-    if v == 0
-      return "0"
-    end
+    return "0" if v == 0
+
     while v > 0
       d = v % 10
       s = mountain_digit_char(d) + s
@@ -186,13 +181,21 @@ module Mountain::Validations
 
   def mountain_digit_char(d : Int) : String
     return "0" if d == 0
+
     return "1" if d == 1
+
     return "2" if d == 2
+
     return "3" if d == 3
+
     return "4" if d == 4
+
     return "5" if d == 5
+
     return "6" if d == 6
+
     return "7" if d == 7
+
     return "8" if d == 8
 
     "9"
@@ -207,7 +210,9 @@ module Mountain::Validations
 
   def mountain_valid_phone?(phone : String) : Bool
     return false if phone == "" || phone.length > 32
+
     return false if phone.length < 7
+
     digits = 0
     i = 0
     while i < phone.length
@@ -244,12 +249,14 @@ module Mountain::Validations
 
   def mountain_valid_email?(email : String) : Bool
     return false if email == "" || email.length > 254
+
     at = -1
     at_count = 0
     i = 0
     while i < email.length
       c = email.byte_at(i)
       return false if c <= 32 || c == 127
+
       if c == 64
         at = i
         at_count = at_count + 1

@@ -156,8 +156,11 @@ module Mountain::Uploader
     return false if norm == ""
 
     return true if @allowed_extensions.contains("," + norm + ",")
+
     return true if norm == "jpg" && @allowed_extensions.contains(",jpeg,")
+
     return true if norm == "jpeg" && @allowed_extensions.contains(",jpg,")
+
     false
   end
 
@@ -295,10 +298,9 @@ module Mountain::Uploader
       raw_fmt = ext if ext != ""
     end
     fmt = "webp"
-    if raw_fmt != ""
-      fmt = Mountain::Uploader.normalize_ext(raw_fmt)
-    end
+    fmt = Mountain::Uploader.normalize_ext(raw_fmt) if raw_fmt != ""
     return image_error("Недопустимый формат изображения") if fmt == ""
+
     fmt = "jpg" if fmt == "jpeg"
     return image_error("Недопустимый формат изображения") unless image_ext?(fmt) && allowed?(fmt)
 

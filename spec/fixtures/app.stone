@@ -38,9 +38,7 @@ module StackOrderMiddleware
   end
 
   def call(ctx : Mountain::Context, nxt : Proc(Void))
-    if ctx.path == "/stack"
-      ctx.set_header("X-Stack", ctx.get_header("X-Stack") + @label)
-    end
+    ctx.set_header("X-Stack", ctx.get_header("X-Stack") + @label) if ctx.path == "/stack"
     nxt.call
   end
 end
@@ -150,6 +148,7 @@ module RouteArticlesShowView
 end
 
 module RouteAdmin
+
   module ArticlesController
     include Mountain::ResourceController
   end
@@ -321,12 +320,14 @@ module CreateMigrationDemo
 end
 
 module Seeds
+
   def self.run
     Mountain::ORM.exec("insert into migration_demos (name) select 'seeded' where not exists (select 1 from migration_demos where name = 'seeded')")
   end
 end
 
 module Schema
+
   def self.load : Bool
     Mountain::Schema.define(version: "20261223000100") do |s|
       s.create_table "schema_loaded_items" do |t|
@@ -827,14 +828,15 @@ module CommentsController
 end
 
 module Clients
+
   module MembershipsController
-  include Mountain::ResourceController
+    include Mountain::ResourceController
 
-  client_id : String = ""
+    client_id : String = ""
 
-  def index
-    @client_id = params.get("client_id")
-  end
+    def index
+      @client_id = params.get("client_id")
+    end
   end
 end
 
@@ -1275,9 +1277,7 @@ app.get("/fragment-db") do |ctx|
     h.cache("spec:db-fragment") do
       res = Std::Sqlite.open(root + "/mvc.db")
       value = ""
-      if res.ok?
-        value = Mountain::DB.scalar(res.value, "select name from cache_probes where id = 1")
-      end
+      value = Mountain::DB.scalar(res.value, "select name from cache_probes where id = 1") if res.ok?
       h.span(value)
     end
   end)
@@ -1440,15 +1440,15 @@ app.get("/migrations") do |ctx|
   handle = Std::Sqlite.open(path)
   if handle.ok?
     Mountain::ORM.configure(handle.value)
-    registered = Mountain::Migrator.registered_versions()
-    mig1 = Mountain::Migrator.migrate()
-    mig2 = Mountain::Migrator.migrate()
-    status1 = Mountain::Migrator.status()
-    pending_after = Mountain::Migrator.pending().length
-    seed1 = Mountain::Seeds.run()
-    seed2 = Mountain::Seeds.run()
+    registered = Mountain::Migrator.registered_versions
+    mig1 = Mountain::Migrator.migrate
+    mig2 = Mountain::Migrator.migrate
+    status1 = Mountain::Migrator.status
+    pending_after = Mountain::Migrator.pending.length
+    seed1 = Mountain::Seeds.run
+    seed2 = Mountain::Seeds.run
     seeded = Mountain::ORM.scalar_int("select count(*) from migration_demos where name = 'seeded'")
-    setup_ok = Mountain::DatabaseTasks.setup()
+    setup_ok = Mountain::DatabaseTasks.setup
     rb = Mountain::Migrator.rollback_steps(1)
     gone = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'migration_demos'") == 0
     ctx.text("registered=#{registered.length}/#{registered[0]}|migrate=#{mig1}/#{mig2}|status=#{status1[0]}|pending=#{pending_after}|seed=#{seed1}/#{seed2}/#{seeded}|setup=#{setup_ok}|rollback=#{rb}/#{gone}")
@@ -1463,14 +1463,14 @@ app.get("/schema-dump") do |ctx|
   handle = Std::Sqlite.open(path)
   if handle.ok?
     Mountain::ORM.configure(handle.value)
-    migrated = Mountain::Migrator.migrate()
+    migrated = Mountain::Migrator.migrate
     Mountain::Schema.add_index("migration_demos", "name", true, "index_migration_demos_partial", true, "name <> ''")
     schema_path = root + "/dumped_schema.stone"
     dumped = Mountain::SchemaDumper.dump(schema_path)
     content = Std::Fs.read(schema_path)
     dump_ok = migrated && dumped && content.contains("Mountain::Schema.define") && content.contains("migration_demos") && content.contains("version: \"20261223000099\"")
     partial_ok = content.contains("where: \"name <> ''\"") && Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'index' and name = 'index_migration_demos_partial' and sql like '% where %'") == 1
-    load_ok = Mountain::SchemaDumper.load()
+    load_ok = Mountain::SchemaDumper.load
     loaded = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'schema_loaded_items'") == 1
     ctx.text("dump=#{dump_ok}|partial=#{partial_ok}|load=#{load_ok}/#{loaded}")
   else
@@ -1490,7 +1490,7 @@ app.get("/schema-features") do |ctx|
     Mountain::ORM.exec("create index idx_children_order on children (x desc, note collate nocase)")
     Mountain::ORM.exec("create view v_children as select id, note from children")
     Mountain::ORM.exec("create trigger trg_children after insert on children begin update children set x = 0 where id = new.id; end")
-    content = Mountain::SchemaDumper.dump_string()
+    content = Mountain::SchemaDumper.dump_string
     gen_ok = content.contains("t.generated_column \"score\", \"INTEGER\", \"length(name)\", stored: true")
     coll_ok = content.contains("t.column_raw \"name\", \"TEXT COLLATE nocase\"")
     check_ok = content.contains("t.check \"x >= 0\"") && content.contains("t.check \"length(name) > 0\"")
@@ -1516,7 +1516,7 @@ app.post("/orm-params") do |ctx|
     Mountain::ORM.configure(res.value)
     Mountain::ORM.exec("create table orm_users (id integer primary key, email text, name text, nickname text, active integer, score real, code text, posts_count integer, created_at text, updated_at text)")
     user_group = ctx.params.require("user").permit_group(["email", "name"], [])
-    fresh = OrmUser.new()
+    fresh = OrmUser.new
     saved = fresh.save(user_group)
     created = saved && fresh.persisted? && fresh.id > 0 && fresh.id != 999 && fresh.email == "param@example.com" && fresh.name == "Param"
     via_create = OrmUser.create(user_group).persisted?
@@ -1557,11 +1557,11 @@ app.get("/migration-file-syntax") do |ctx|
   handle = Std::Sqlite.open(path)
   if handle.ok?
     Mountain::ORM.configure(handle.value)
-    versions = Mountain::Migrator.registered_versions()
-    migrated = Mountain::Migrator.migrate()
+    versions = Mountain::Migrator.registered_versions
+    migrated = Mountain::Migrator.migrate
     table_count = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'inferred_things'")
     index_count = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'index' and name = 'index_inferred_things_on_name'")
-    schema_path = Mountain::SchemaDumper.schema_path()
+    schema_path = Mountain::SchemaDumper.schema_path
     schema_text = Std::Fs.read(schema_path)
     schema_has_table = schema_text.contains("inferred_things")
     rolled = Mountain::Migrator.rollback_steps(2)
@@ -1595,7 +1595,7 @@ app.get("/schema") do |ctx|
     loaded = SchemaWidget.find(w.id)
     notes = Mountain::ORM.scalar_int("select count(*) from schema_notes")
     index_count = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'index' and name = 'index_schema_widgets_on_name'")
-    version = Mountain::Migrator.current_version()
+    version = Mountain::Migrator.current_version
     down1 = Mountain::Migrator.down("20261223000001", CreateSchemaWidgets.new)
     table_gone = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'schema_widgets'") == 0
     ctx.text("up1=#{up1}|up1_again=#{up1_again}|up2=#{up2}|rb2=#{rollback2}|define=#{schema_ok}|id=#{loaded.id > 0}|active=#{loaded.active}|price=#{loaded.price}|ts=#{loaded.created_at != ""}|notes=#{notes}|idx=#{index_count}|version=#{version}|down1=#{down1}|gone=#{table_gone}")
@@ -1613,30 +1613,30 @@ app.get("/orm-rel") do |ctx|
     Mountain::ORM.exec("delete from orm_posts")
     Mountain::ORM.exec("delete from orm_users")
     u = OrmUser.build({"email" => "rel@example.com", "name" => "Rel", "active" => "true", "code" => "C1"})
-    u_saved = u.save()
+    u_saved = u.save
     p1 = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(u.id), "author_code" => "C1", "title" => "Alpha"})
     p2 = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(u.id), "author_code" => "C1", "title" => "Beta"})
     p3 = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(u.id), "author_code" => "C1", "title" => ""})
     c1 = OrmComment.create({"post_id" => Mountain::ORM.int_to_str(p1.id), "body" => "one"})
     c2 = OrmComment.create({"post_id" => Mountain::ORM.int_to_str(p1.id), "body" => "two"})
     tg = OrmTagging.create({"taggable_type" => "OrmPost", "taggable_id" => Mountain::ORM.int_to_str(p1.id), "label" => "tag"})
-    scope_count = OrmUser.active.where("name = 'Rel'").count()
-    scope_chain = OrmPost.titled.by_title.limit(2).to_a().length
-    scope_order = OrmPost.titled.by_title.limit(1).first().title
-    published_count = OrmPost.published.where("title != ''").to_a().length
-    assoc_chain = p1.comments.where("body != 'x'").order("id desc").to_a().length
+    scope_count = OrmUser.active.where("name = 'Rel'").count
+    scope_chain = OrmPost.titled.by_title.limit(2).to_a.length
+    scope_order = OrmPost.titled.by_title.limit(1).first.title
+    published_count = OrmPost.published.where("title != ''").to_a.length
+    assoc_chain = p1.comments.where("body != 'x'").order("id desc").to_a.length
     has_one_ok = p1.first_comment.body == "one"
     counter_ok = OrmUser.find(u.id).posts_count == 3
-    primary_key_ok = OrmUser.find(u.id).coded_posts.to_a().length == 3 && p1.author_by_code.id == u.id
-    through_ok = OrmUser.find(u.id).comments.to_a().length == 2
+    primary_key_ok = OrmUser.find(u.id).coded_posts.to_a.length == 3 && p1.author_by_code.id == u.id
+    through_ok = OrmUser.find(u.id).comments.to_a.length == 2
     polymorphic = tg.taggable
     polymorphic_ok = polymorphic.type_name == "OrmPost" && polymorphic.get("title") == "Alpha" && polymorphic.attributes.has?("title")
-    tag_as_ok = p1.taggings.to_a().length == 1
+    tag_as_ok = p1.taggings.to_a.length == 1
     p1_id = p1.id
-    p1_destroy = p1.destroy()
-    cascade_ok = p1_destroy && OrmComment.where("post_id = " + Mountain::ORM.sql_int(p1_id), "", 0, 0).to_a().length == 0
+    p1_destroy = p1.destroy
+    cascade_ok = p1_destroy && OrmComment.where("post_id = " + Mountain::ORM.sql_int(p1_id), "", 0, 0).to_a.length == 0
     nullify_ok = OrmTagging.find(tg.id).taggable_id == 0
-    usage_limit_ok = OrmPost.where("id > 0").limit(2).offset(1).order("id asc").to_a().length == 1
+    usage_limit_ok = OrmPost.where("id > 0").limit(2).offset(1).order("id asc").to_a.length == 1
     ctx.text("scope=#{scope_count}/#{scope_chain}/#{scope_order}/#{published_count}|assoc=#{assoc_chain}/#{has_one_ok}/#{counter_ok}/#{primary_key_ok}/#{through_ok}/#{polymorphic_ok}/#{tag_as_ok}|hooks=#{cascade_ok}/#{nullify_ok}|usage=#{usage_limit_ok}/#{u_saved}")
   else
     ctx.text("db-error")
@@ -1657,21 +1657,17 @@ app.get("/pagination") do |ctx|
     per = Mountain::Pagination.parse_per(ctx.query_param("per"), 3, 100)
     rel = OrmUser.page(page).per(per, 3, 100).order("id asc")
     names = ""
-    rel.to_a().each do |u|
+    rel.to_a.each do |u|
       names = names + "," if names != ""
       names = names + u.name
     end
     next_s = ""
-    n = rel.next_page()
-    if n.some?
-      next_s = "#{n.value}"
-    end
+    n = rel.next_page
+    next_s = "#{n.value}" if n.some?
     prev_s = ""
-    pv = rel.prev_page()
-    if pv.some?
-      prev_s = "#{pv.value}"
-    end
-    html = rel.pagination().render("/pagination", 3, "First", "Prev", "Next", "Last", "...", "page")
+    pv = rel.prev_page
+    prev_s = "#{pv.value}" if pv.some?
+    html = rel.pagination.render("/pagination", 3, "First", "Prev", "Next", "Last", "...", "page")
     ctx.text("page=#{rel.current_page()}|per=#{rel.per_page()}|total=#{rel.total_count()}|pages=#{rel.total_pages()}|first=#{rel.first_page?()}|last=#{rel.last_page?()}|oor=#{rel.out_of_range?()}|next=#{next_s}|prev=#{prev_s}|names=#{names}|html=#{html}")
   else
     ctx.text("db-error")
@@ -1685,28 +1681,28 @@ app.get("/orm-sti") do |ctx|
     Mountain::ORM.exec("delete from orm_sti_items")
 
     book = OrmStiBook.create({"name" => "Dune", "type" => "OrmStiPen"})
-    pen = OrmStiPen.new()
+    pen = OrmStiPen.new
     pen.name = "Blue"
-    pen_saved = pen.save()
-    explicit_new = OrmStiBook.new().type == "OrmStiBook"
+    pen_saved = pen.save
+    explicit_new = OrmStiBook.new.type == "OrmStiBook"
 
     book_found = OrmStiBook.find(book.id)
     pen_miss = !OrmStiPen.find(book.id).persisted?
     pen_found = OrmStiPen.find(pen.id)
     book_miss = !OrmStiBook.find(pen.id).persisted?
 
-    book_where = OrmStiBook.where("name != ''").count() == 1
-    pen_where = OrmStiPen.where("name != ''").count() == 1
-    scoped = OrmStiBook.named.count() == 1 && OrmStiPen.named.count() == 1
-    base_count = OrmStiItem.count() == 2
+    book_where = OrmStiBook.where("name != ''").count == 1
+    pen_where = OrmStiPen.where("name != ''").count == 1
+    scoped = OrmStiBook.named.count == 1 && OrmStiPen.named.count == 1
+    base_count = OrmStiItem.count == 2
 
     update_wrong = OrmStiPen.update(book.id, {"name" => "Nope"})
     destroy_wrong = OrmStiPen.destroy(book.id)
     update_ok = OrmStiBook.update(book.id, {"name" => "Dune 2"})
     reloaded = OrmStiBook.find(book.id)
-    destroy_ok = OrmStiPen.find(pen.id).destroy()
-    remaining = OrmStiBook.count()
-    gone = OrmStiItem.count()
+    destroy_ok = OrmStiPen.find(pen.id).destroy
+    remaining = OrmStiBook.count
+    gone = OrmStiItem.count
 
     ctx.text("book=#{book.type}|#{book_found.name}|#{book_found.kind}|#{pen_miss}|#{explicit_new}|#{book_where}|#{scoped}|#{update_wrong}|#{destroy_wrong}|#{update_ok}|#{reloaded.name}|#{pen_saved}|#{pen.type}|#{pen_found.kind}|#{book_miss}|#{pen_where}|#{base_count}|#{destroy_ok}|#{remaining}|#{gone}")
   else
@@ -1724,7 +1720,7 @@ app.get("/orm") do |ctx|
     Mountain::ORM.exec("delete from orm_accounts")
 
     u = OrmUser.build({"email" => " A@B.COM ", "name" => "Ann", "nick" => "N", "active" => "true", "score" => "4.5"})
-    saved = u.save()
+    saved = u.save
     uid = u.id
     ts = u.created_at != "" && u.updated_at != ""
     found = OrmUser.find(uid)
@@ -1732,20 +1728,20 @@ app.get("/orm") do |ctx|
     updated = OrmUser.update(uid, {"name" => "Anna"})
     after_update = OrmUser.find(uid)
     invalid = OrmUser.build({"email" => ""})
-    invalid_ok = invalid.valid?()
-    error_count = invalid.errors.count()
+    invalid_ok = invalid.valid?
+    error_count = invalid.errors.count
     p = OrmPost.create({"author_id" => Mountain::ORM.int_to_str(uid), "title" => "Hello"})
     c = OrmComment.create({"post_id" => Mountain::ORM.int_to_str(p.id), "body" => "Hi"})
     assoc_ok = c.post.title == "Hello" && p.author.name == "Anna" && p.comments.length == 1 && p.first_comment.body == "Hi" && OrmUser.find(uid).posts.length == 1
     acc = OrmAccount.build({"email_address" => "x@example.com", "password" => "secret", "password_confirmation" => "secret"})
-    acc_ok = acc.save() && acc.authenticate("secret") && !acc.authenticate("nope")
+    acc_ok = acc.save && acc.authenticate("secret") && !acc.authenticate("nope")
     f1 = OrmUser.find_or_create_by({"email" => "find@example.com", "name" => "Find"})
     f2 = OrmUser.find_or_create_by({"email" => "find@example.com", "name" => "Find"})
-    foc_ok = f1.id > 0 && f1.id == f2.id && OrmUser.where("email = 'find@example.com'").count() == 1
-    default_table = OrmThingDefault.table_name()
-    count = OrmUser.count()
+    foc_ok = f1.id > 0 && f1.id == f2.id && OrmUser.where("email = 'find@example.com'").count == 1
+    default_table = OrmThingDefault.table_name
+    count = OrmUser.count
     exists_before = OrmUser.exists?(uid)
-    destroyed = found.destroy()
+    destroyed = found.destroy
     exists_after = OrmUser.exists?(uid)
     alias_ok = after_update.nick == "N" && after_update.attributes.has?("nickname")
     virtual_ok = !after_update.attributes.has?("scratch")
@@ -1761,7 +1757,7 @@ module Tasks::Demo
   end
 
   task "demo:args", "Print task arguments" do
-    args = Mountain::Rake.arguments()
+    args = Mountain::Rake.arguments
     out = ""
     i = 0
     while i < args.length
@@ -1775,9 +1771,7 @@ end
 
 if Mountain::CLI.command?(Std::Env.args)
   ok = Mountain::CLI.run_argv(Std::Env.args, root)
-  if !ok
-    Std::Process.exit_current("abnormal")
-  end
+  Std::Process.exit_current("abnormal") unless ok
   Std::Process.exit_current("normal")
 else
   app.run(18_045)

@@ -74,6 +74,7 @@ module Mountain::Request
   # Path plus raw query string.
   def fullpath : String
     return @ctx.path if @ctx.query == ""
+
     @ctx.path + "?" + @ctx.query
   end
 
@@ -137,6 +138,7 @@ module Mountain::Request
     if xff != ""
       comma = xff.index_of(",")
       return xff.substring(0, comma).strip if comma >= 0
+
       return xff.strip
     end
     @ctx.remote_addr
@@ -216,13 +218,16 @@ module Mountain::Request
   def host : String
     raw = header("host").strip
     return "" if raw == ""
+
     if raw.starts_with("[")
       close = raw.index_of("]")
       return raw.substring(0, close + 1) if close >= 0
+
       return raw
     end
     colon = raw.index_of(":")
     return raw.substring(0, colon) if colon >= 0
+
     raw
   end
 
@@ -237,6 +242,7 @@ module Mountain::Request
     comma = proto.index_of(",")
     proto = proto.substring(0, comma).strip if comma >= 0
     return proto if proto == "http" || proto == "https"
+
     "http"
   end
 
@@ -265,6 +271,7 @@ module Mountain::Request
       return raw.substring(colon + 1, raw.length - colon - 1).to_i if colon >= 0
     end
     return 443 if ssl?
+
     80
   end
 

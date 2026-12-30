@@ -1,5 +1,5 @@
+# stonefmt: disable Style/OneModulePerFile
 # Rails-style route drawing DSL.
-#
 #   app.routes.draw do
 #     root "pages#home"
 #     get "/about", to: "pages#about"
@@ -8,12 +8,12 @@
 #       resources :users
 #     end
 #   end
-#
 # `to:` strings resolve by controller convention: `"pages#home"` calls
 # `PagesController#home`, `"admin/articles#show"` calls
 # `Admin::ArticlesController#show`. The Stone compiler generates the
 # name-to-controller dispatcher from concrete controllers in the program.
 module Mountain::Routes
+
   def self.draw(app : Mountain::Application)
     mapper = Mountain::Routes::Mapper.new(app, app.router, "")
     yield mapper
@@ -64,7 +64,9 @@ module Mountain::Routes::Mapper
 
   def normalize_path(path : String) : String
     return "/" if path == ""
+
     return path if path.starts_with("/")
+
     "/" + path
   end
 
@@ -79,6 +81,7 @@ module Mountain::Routes::Mapper
       trimmed = part.strip
       out.push(trimmed) if trimmed != ""
       break if comma < 0
+
       rest = rest.substring(comma + 1, rest.length - comma - 1)
       guard = guard + 1
     end
@@ -87,25 +90,29 @@ module Mountain::Routes::Mapper
 
   def csv_intersect(a : String, b : String) : String
     return b if a == ""
+
     return a if b == ""
+
     out = ""
     split_csv(a).each do |name|
-      if Mountain::Params.csv_has(b, name)
-        out = out == "" ? name : out + "," + name
-      end
+      out = out == "" ? name : out + "," + name if Mountain::Params.csv_has(b, name)
     end
     out
   end
 
   def csv_union(a : String, b : String) : String
     return a if b == ""
+
     return b if a == ""
+
     a + "," + b
   end
 
   def effective_only(only : String) : String
     return only if @scope_only == ""
+
     return @scope_only if only == ""
+
     csv_intersect(@scope_only, only)
   end
 
@@ -121,15 +128,11 @@ module Mountain::Routes::Mapper
       last_slash = i + 1 if value.byte_at(i) == 47
       i = i + 1
     end
-    if last_slash > 0
-      seg = value.substring(last_slash, value.length - last_slash)
-    end
-    if seg.ends_with("ies") && seg.length > 3
-      return seg.substring(0, seg.length - 3) + "y"
-    end
-    if seg.ends_with("s") && seg.length > 1
-      return seg.substring(0, seg.length - 1)
-    end
+    seg = value.substring(last_slash, value.length - last_slash) if last_slash > 0
+    return seg.substring(0, seg.length - 3) + "y" if seg.ends_with("ies") && seg.length > 3
+
+    return seg.substring(0, seg.length - 1) if seg.ends_with("s") && seg.length > 1
+
     seg
   end
 
@@ -149,8 +152,10 @@ module Mountain::Routes::Mapper
 
   def target_controller(name : String, controller : String) : String
     return strip_slashes(controller) if controller != ""
+
     clean = dashes_to_underscores(strip_slashes(name))
     return clean if @controller_scope == ""
+
     @controller_scope + "/" + clean
   end
 
@@ -184,14 +189,12 @@ module Mountain::Routes::Mapper
   def resolve_target(pattern : String, to : String, controller : String,
     action : String) : String
     if to != ""
-      if to.index_of("#") >= 0
-        return to
-      end
+      return to if to.index_of("#") >= 0
+
       ctrl = controller
       ctrl = @resource_controller if ctrl == ""
-      if ctrl != ""
-        return ctrl + "#" + to
-      end
+      return ctrl + "#" + to if ctrl != ""
+
       return to
     end
     if controller != ""
@@ -202,18 +205,15 @@ module Mountain::Routes::Mapper
     if action != ""
       ctrl = @resource_controller
       ctrl = @controller_scope if ctrl == ""
-      if ctrl != ""
-        return ctrl + "#" + action
-      end
+      return ctrl + "#" + action if ctrl != ""
+
       return action
     end
     clean = strip_slashes(pattern)
-    if @resource_controller != "" && clean != "" && clean.index_of("/") < 0
-      return @resource_controller + "#" + clean
-    end
-    if @controller_scope != ""
-      return @controller_scope + "#index"
-    end
+    return @resource_controller + "#" + clean if @resource_controller != "" && clean != "" && clean.index_of("/") < 0
+
+    return @controller_scope + "#index" if @controller_scope != ""
+
     ""
   end
 
@@ -259,9 +259,7 @@ module Mountain::Routes::Mapper
   def match(pattern : String, to : String = "", via : String = "GET",
     controller : String = "", action : String = "", on : String = "")
     methods = via
-    if methods == "all" || methods == "any"
-      methods = "*"
-    end
+    methods = "*" if methods == "all" || methods == "any"
     register_on(on, methods, pattern, resolve_target(pattern, to, controller, action))
   end
 
@@ -275,8 +273,8 @@ module Mountain::Routes::Mapper
     prefix = normalize_path(path)
     child_collection = @collection_router.scope(prefix)
     child = Mountain::Routes::Mapper.new(@app, @router.scope(prefix),
-      @controller_scope, @resource_controller, @resource_path, child_collection,
-      effective_only(only), effective_except(except))
+    @controller_scope, @resource_controller, @resource_path, child_collection,
+    effective_only(only), effective_except(except))
     yield child
   end
 
@@ -285,28 +283,26 @@ module Mountain::Routes::Mapper
     clean = strip_slashes(name)
     route_clean = path != "" ? strip_slashes(path) : clean
     child_scope = clean
-    if @controller_scope != "" && clean != ""
-      child_scope = @controller_scope + "/" + clean
-    end
+    child_scope = @controller_scope + "/" + clean if @controller_scope != "" && clean != ""
     prefix = route_clean == "" ? "/" : "/" + route_clean
     child_collection = @collection_router.scope(prefix)
     child = Mountain::Routes::Mapper.new(@app, @router.scope(prefix), child_scope,
-      @resource_controller, @resource_path, child_collection,
-      effective_only(only), effective_except(except))
+    @resource_controller, @resource_path, child_collection,
+    effective_only(only), effective_except(except))
     yield child
   end
 
   def member
     child = Mountain::Routes::Mapper.new(@app, @router, @controller_scope,
-      @resource_controller, @resource_path, @collection_router,
-      @scope_only, @scope_except)
+    @resource_controller, @resource_path, @collection_router,
+    @scope_only, @scope_except)
     yield child
   end
 
   def collection
     child = Mountain::Routes::Mapper.new(@app, @collection_router, @controller_scope,
-      @resource_controller, @resource_path, @collection_router,
-      @scope_only, @scope_except)
+    @resource_controller, @resource_path, @collection_router,
+    @scope_only, @scope_except)
     yield child
   end
 
@@ -317,7 +313,7 @@ module Mountain::Routes::Mapper
     end)
     split_csv(name).each do |res_name|
       draw_resources_one(res_name, effective_only(only), effective_except(except),
-        param, controller, path, nested)
+      param, controller, path, nested)
     end
   end
 
@@ -328,15 +324,11 @@ module Mountain::Routes::Mapper
     base_path = normalize_path(path_override) if path_override != ""
     ctrl = target_controller(name, controller)
     member_path = "/:" + param
-    if Mountain::Router.action_enabled("index", only, except)
-      register("GET HEAD", base_path, ctrl + "#index")
-    end
+    register("GET HEAD", base_path, ctrl + "#index") if Mountain::Router.action_enabled("index", only, except)
     if Mountain::Router.action_enabled("new", only, except)
       register("GET HEAD", Mountain::Params.join_path(base_path, "/new"), ctrl + "#new")
     end
-    if Mountain::Router.action_enabled("create", only, except)
-      register("POST", base_path, ctrl + "#create")
-    end
+    register("POST", base_path, ctrl + "#create") if Mountain::Router.action_enabled("create", only, except)
     if Mountain::Router.action_enabled("edit", only, except)
       register("GET HEAD", Mountain::Params.join_path(base_path, member_path + "/edit"), ctrl + "#edit")
     end
@@ -353,7 +345,7 @@ module Mountain::Routes::Mapper
     child_path = base_path + "/:" + child_param
     child_collection = @router.scope(base_path)
     child = Mountain::Routes::Mapper.new(@app, @router.scope(child_path), @controller_scope,
-      ctrl, base_path, child_collection, @scope_only, @scope_except)
+    ctrl, base_path, child_collection, @scope_only, @scope_except)
     nested.call(child)
   end
 
@@ -366,27 +358,21 @@ module Mountain::Routes::Mapper
     ctrl = target_controller(name, controller)
     act_only = effective_only(only)
     act_except = effective_except(except)
-    if Mountain::Router.action_enabled("show", act_only, act_except)
-      register("GET HEAD", base_path, ctrl + "#show")
-    end
+    register("GET HEAD", base_path, ctrl + "#show") if Mountain::Router.action_enabled("show", act_only, act_except)
     if Mountain::Router.action_enabled("new", act_only, act_except)
       register("GET HEAD", Mountain::Params.join_path(base_path, "/new"), ctrl + "#new")
     end
-    if Mountain::Router.action_enabled("create", act_only, act_except)
-      register("POST", base_path, ctrl + "#create")
-    end
+    register("POST", base_path, ctrl + "#create") if Mountain::Router.action_enabled("create", act_only, act_except)
     if Mountain::Router.action_enabled("edit", act_only, act_except)
       register("GET HEAD", Mountain::Params.join_path(base_path, "/edit"), ctrl + "#edit")
     end
     if Mountain::Router.action_enabled("update", act_only, act_except)
       register("PATCH PUT", base_path, ctrl + "#update")
     end
-    if Mountain::Router.action_enabled("destroy", act_only, act_except)
-      register("DELETE", base_path, ctrl + "#destroy")
-    end
+    register("DELETE", base_path, ctrl + "#destroy") if Mountain::Router.action_enabled("destroy", act_only, act_except)
     child_router = @router.scope(base_path)
     child = Mountain::Routes::Mapper.new(@app, child_router, @controller_scope,
-      ctrl, base_path, child_router, @scope_only, @scope_except)
+    ctrl, base_path, child_router, @scope_only, @scope_except)
     nested.call(child)
   end
 end

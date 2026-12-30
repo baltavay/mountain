@@ -47,7 +47,7 @@ module Mountain::HTML::Builder
     end
 
     standalone = !Mountain::Cache.active?
-    Mountain::Cache.begin_collection() if standalone
+    Mountain::Cache.begin_collection if standalone
     previous = @buf
     @buf = Std::Buf.new
     Std::Buf.reserve(@buf, 4096)
@@ -55,7 +55,7 @@ module Mountain::HTML::Builder
     rendered = Std::Buf.to_string(@buf)
     @buf = previous
     tags = Mountain::Cache.current_tags
-    Mountain::Cache.end_collection() if standalone
+    Mountain::Cache.end_collection if standalone
     if rendered != ""
       Std::Cache.set(full, rendered)
       Std::Cache.set(full + "|tags", tags)

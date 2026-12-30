@@ -53,9 +53,7 @@ module Mountain::Rake
   def self.arguments(argv : Array(String) = Std::Env.args) : Array(String)
     out : Array(String) = []
     start = 2
-    if argv.length > 1 && (argv[1] == "rake" || argv[1] == "task" || argv[1] == "tasks")
-      start = 3
-    end
+    start = 3 if argv.length > 1 && (argv[1] == "rake" || argv[1] == "task" || argv[1] == "tasks")
     i = start
     while i < argv.length
       out.push(argv[i])

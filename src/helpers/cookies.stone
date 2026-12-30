@@ -1,5 +1,5 @@
+# stonefmt: disable Style/OneModulePerFile
 # Rails-style cookie jars: plain, signed, and encrypted.
-#
 # Controllers and views access these through `cookies`:
 #   cookies[:name]
 #   cookies[:name] = "value"
@@ -81,9 +81,8 @@ module Mountain::SignedCookies
   def self.separator(raw : String) : Int
     i = raw.length - 2
     while i >= 0
-      if raw.byte_at(i) == 45 && raw.byte_at(i + 1) == 45
-        return i
-      end
+      return i if raw.byte_at(i) == 45 && raw.byte_at(i + 1) == 45
+
       i = i - 1
     end
     -1
@@ -118,7 +117,7 @@ module Mountain::SignedCookies
     lifetime = max_age
     lifetime = 63_072_000 if @permanent_flag && max_age < 0
     @ctx.set_cookie(name, signed_value, "/", lifetime, true,
-      Mountain::Cookies.secure_request?(@ctx), "Lax", "")
+    Mountain::Cookies.secure_request?(@ctx), "Lax", "")
     value
   end
 
@@ -175,7 +174,7 @@ module Mountain::EncryptedCookies
     lifetime = max_age
     lifetime = 63_072_000 if @permanent_flag && max_age < 0
     @ctx.set_cookie(name, encoded, "/", lifetime, true,
-      Mountain::Cookies.secure_request?(@ctx), "Lax", "")
+    Mountain::Cookies.secure_request?(@ctx), "Lax", "")
     value
   end
 
@@ -202,9 +201,7 @@ module Mountain::SessionStore
     raw = jar.get(@name)
     if raw != ""
       parsed = Std::Json.parse(raw)
-      if parsed.ok? && Std::Json.is_object(parsed.value)
-        @data = parsed.value
-      end
+      @data = parsed.value if parsed.ok? && Std::Json.is_object(parsed.value)
     end
   end
 
@@ -241,9 +238,7 @@ module Mountain::SessionStore
     n = Std::Json.object_len(@data)
     while i < n
       k = Std::Json.object_key(@data, i)
-      if k != key.to_s
-        Std::Json.object_set(next_obj, k, Std::Json.object_value(@data, i))
-      end
+      Std::Json.object_set(next_obj, k, Std::Json.object_value(@data, i)) if k != key.to_s
       i = i + 1
     end
     @data = next_obj

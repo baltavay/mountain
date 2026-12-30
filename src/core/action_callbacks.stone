@@ -303,9 +303,7 @@ module Mountain::ActionCallbacks
   # Runs callbacks around a Void MVC controller action (auto-rendered views).
   def run_view_action_callbacks(ctx : Mountain::Context, action : String, body : Proc(Void))
     ensure_callbacks
-    if !run_action_before_callbacks(ctx, action)
-      return
-    end
+    return unless run_action_before_callbacks(ctx, action)
 
     run_action_around_callbacks(ctx, action, body)
     run_action_after_callbacks(ctx, action) if !ctx.halted

@@ -27,11 +27,14 @@ module Mountain::ActionParams
   # Returns the raw JSON node for top-level key `name`, or 0 when absent.
   def node(name : String) : Int
     return 0 if @root == 0 || !Std::Json.is_object(@root)
+
     return 0 if name == ""
 
     v = Std::Json.lookup(@root, name)
     return v if v != 0
+
     return 0 unless name.contains("[")
+
     Mountain::Params.lookup_nested(@root, name)
   end
 
@@ -53,9 +56,8 @@ module Mountain::ActionParams
   # Rails 8 style required scalar parameter (`params.expect(:email_address)`).
   def expect(name : Symbol) : String
     key = name.to_s
-    unless has?(key)
-      raise "Missing parameter '" + key + "'"
-    end
+    raise "Missing parameter '" + key + "'" unless has?(key)
+
     get(key)
   end
 
@@ -79,6 +81,7 @@ module Mountain::ActionParams
   # Returns true when `name` has a non-empty multipart file upload.
   def has_file?(name : String) : Bool
     return false unless @ctx.content_type.downcase.starts_with("multipart/form-data")
+
     return false if name == ""
 
     Std::Http::Multipart.has_file?(@ctx.body, @ctx.content_type, name)
@@ -177,6 +180,7 @@ module Mountain::ActionParams
   def on?(name : String) : Bool
     v = get(name)
     return true if v == "on" || v == "1" || v == "true"
+
     Std::Http::Form.on?(@ctx.body, name)
   end
 
@@ -195,7 +199,9 @@ module Mountain::ActionParams
   def get_bool(name : String, fallback : Bool = false) : Bool
     raw = get(name).strip.downcase
     return true if raw == "true" || raw == "1" || raw == "on" || raw == "yes"
+
     return false if raw == "false" || raw == "0" || raw == "off" || raw == "no"
+
     fallback
   end
 

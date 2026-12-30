@@ -57,6 +57,7 @@ module Mountain::Session
   # longer than `max_digits` (preventing integer overflow before range checks).
   def self.claim_uint(s : String, max_digits : Int) : Int
     return -1 unless Mountain::Session.digits(s)
+
     return -1 if s.length > max_digits
 
     s.to_i
@@ -123,6 +124,7 @@ module Mountain::Session
   def self.verify(token : String, expected_fingerprint : String, now : Int, secret : String,
     ttl : Int) : Int
     return 0 unless Mountain::Session.token_bounds_ok?(token)
+
     return 0 if ttl < 0
 
     parts = Mountain::Session.split_parts(token)
@@ -138,6 +140,7 @@ module Mountain::Session
     uid = Mountain::Session.claim_uint(p1, 18)
     issued = Mountain::Session.claim_uint(p2, 12)
     return 0 if uid <= 0 || issued < 0
+
     return 0 if p3.length != 32 || p4.length != 64
 
     msg = "v1." + p1 + "." + p2 + "." + p3

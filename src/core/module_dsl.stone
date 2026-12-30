@@ -3,7 +3,6 @@
 # instance method named `__mountain_module_body`. Framework mixins call
 # `ensure_module_dsl` once before configuring validations/callbacks, so
 # declarations can be written at module level like Ruby:
-#
 #   module Article
 #     include Mountain::Model
 #     validates :title, presence: true

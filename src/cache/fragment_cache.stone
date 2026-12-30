@@ -20,10 +20,10 @@ module Mountain::FragmentCache
     end
 
     standalone = !Mountain::Cache.active?
-    Mountain::Cache.begin_collection() if standalone
+    Mountain::Cache.begin_collection if standalone
     rendered = yield
     tags = Mountain::Cache.current_tags
-    Mountain::Cache.end_collection() if standalone
+    Mountain::Cache.end_collection if standalone
     if rendered != ""
       Std::Cache.set(full, rendered)
       Std::Cache.set(full + "|tags", tags)

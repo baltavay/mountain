@@ -13,28 +13,45 @@ module Mountain::Uploads
     ext.downcase
   end
 
+  def self.bytes_match?(data : String, expected : Array(Int)) : Bool
+    i = 0
+    while i < expected.length
+      return false if data.byte_at(i) != expected[i]
+
+      i = i + 1
+    end
+    true
+  end
+
   # Validates basic magic bytes for an allowed upload extension.
   def self.magic_ok(data : String, ext : String) : Bool
     n = data.length
     if ext == "jpg" || ext == "jpeg"
       return false if n < 3
-      return data.byte_at(0) == 255 && data.byte_at(1) == 216 && data.byte_at(2) == 255
+
+      return Mountain::Uploads.bytes_match?(data, [255, 216, 255])
     end
     if ext == "png"
       return false if n < 8
-      return data.byte_at(0) == 137 && data.byte_at(1) == 80 && data.byte_at(2) == 78 && data.byte_at(3) == 71 && data.byte_at(4) == 13 && data.byte_at(5) == 10 && data.byte_at(6) == 26 && data.byte_at(7) == 10
+
+      return Mountain::Uploads.bytes_match?(data, [137, 80, 78, 71, 13, 10, 26, 10])
     end
     if ext == "gif"
       return false if n < 6
-      return data.byte_at(0) == 71 && data.byte_at(1) == 73 && data.byte_at(2) == 70 && data.byte_at(3) == 56 && (data.byte_at(4) == 55 || data.byte_at(4) == 57) && data.byte_at(5) == 97
+
+      gif87 = Mountain::Uploads.bytes_match?(data, [71, 73, 70, 56, 55, 97])
+      gif89 = Mountain::Uploads.bytes_match?(data, [71, 73, 70, 56, 57, 97])
+      return gif87 || gif89
     end
     if ext == "webp"
       return false if n < 12
-      return data.byte_at(0) == 82 && data.byte_at(1) == 73 && data.byte_at(2) == 70 && data.byte_at(3) == 70 && data.byte_at(8) == 87 && data.byte_at(9) == 69 && data.byte_at(10) == 66 && data.byte_at(11) == 80
+
+      return Mountain::Uploads.bytes_match?(data, [82, 73, 70, 70]) && data.substring(8, 4) == "WEBP"
     end
     if ext == "pdf"
       return false if n < 5
-      return data.byte_at(0) == 37 && data.byte_at(1) == 80 && data.byte_at(2) == 68 && data.byte_at(3) == 70 && data.byte_at(4) == 45
+
+      return Mountain::Uploads.bytes_match?(data, [37, 80, 68, 70, 45])
     end
     false
   end

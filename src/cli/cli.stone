@@ -1,5 +1,4 @@
 # Rails-like command dispatcher for compiled Mountain applications.
-#
 # Application entry point:
 #   if Mountain::CLI.command?(Std::Env.args)
 #     Mountain::CLI.run_argv(Std::Env.args, ".")
@@ -86,9 +85,8 @@ module Mountain::CLI
   end
 
   def self.db_command(command : String, args : Array(String), root : String) : Bool
-    unless Mountain::CLI.configure_database(root)
-      return false
-    end
+    return false unless Mountain::CLI.configure_database(root)
+
     if command == "db:migrate" || command == "db:prepare"
       ok = Mountain::DatabaseTasks.migrate
       puts ok ? "migrated" : "migration failed"
@@ -161,21 +159,16 @@ module Mountain::CLI
       puts Mountain::CLI.help
       return true
     end
-    if command == "rake" || command == "task" || command == "tasks"
-      return Mountain::Rake.run_argv(argv)
-    end
-    if command == "generate" || command == "g"
-      return Mountain::CLITasks::Generators.run(args, root)
-    end
-    if command.starts_with("credentials:")
-      return Mountain::CLITasks::Credentials.run(command, args, root)
-    end
-    if Mountain::Rake.has_task?(command)
-      return Mountain::Rake.run(command)
-    end
-    if command.starts_with("db:")
-      return Mountain::CLI.db_command(command, args, root)
-    end
+    return Mountain::Rake.run_argv(argv) if command == "rake" || command == "task" || command == "tasks"
+
+    return Mountain::CLITasks::Generators.run(args, root) if command == "generate" || command == "g"
+
+    return Mountain::CLITasks::Credentials.run(command, args, root) if command.starts_with("credentials:")
+
+    return Mountain::Rake.run(command) if Mountain::Rake.has_task?(command)
+
+    return Mountain::CLI.db_command(command, args, root) if command.starts_with("db:")
+
     puts "Unknown command '" + command + "'\n" + Mountain::CLI.help
     false
   end

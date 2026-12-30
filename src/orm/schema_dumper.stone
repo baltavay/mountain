@@ -1,28 +1,24 @@
 # Rails-like schema dumper/loader.
-#
 # `Mountain::SchemaDumper.dump("db/schema.stone")` writes a Stone schema file
 # with the current SQLite tables, columns, defaults, indexes, foreign keys and
 # latest `schema_migrations` version.
-#
 # The generated file defines `Schema.load`, which runs
 # `Mountain::Schema.define(version: ...)`; require it and call
 # `Mountain::DatabaseTasks.schema_load` (or `Mountain::SchemaDumper.load`).
 module Mountain::SchemaDumper
+
   # Optional explicit schema path (set by DatabaseTasks/apps); otherwise
   # MOUNTAIN_SCHEMA_PATH, app root + db/schema.stone, or db/schema.stone.
   def self.schema_path : String
     configured = Std::Process.get("mountain.schema.path")
-    if configured.some? && configured.value != ""
-      return configured.value
-    end
+    return configured.value if configured.some? && configured.value != ""
+
     env_path = Std::Env.get("MOUNTAIN_SCHEMA_PATH")
-    if env_path != ""
-      return env_path
-    end
-    root = Std::App.root()
-    if root != "" && root != "public"
-      return root + "/db/schema.stone"
-    end
+    return env_path if env_path != ""
+
+    root = Std::App.root
+    return root + "/db/schema.stone" if root != "" && root != "public"
+
     "db/schema.stone"
   end
 
@@ -32,9 +28,8 @@ module Mountain::SchemaDumper
 
   def self.dump_after_migration? : Bool
     configured = Std::Process.get("mountain.schema.dump_after_migration")
-    if configured.some? && configured.value != ""
-      return configured.value != "0"
-    end
+    return configured.value != "0" if configured.some? && configured.value != ""
+
     true
   end
 
@@ -47,6 +42,7 @@ module Mountain::SchemaDumper
     while i >= 0
       if path.byte_at(i) == 47
         return path.substring(0, i) if i > 0
+
         return "/"
       end
       i = i - 1
@@ -73,6 +69,7 @@ module Mountain::SchemaDumper
 
   def self.lower_byte(c : Int) : Int
     return c + 32 if c >= 65 && c <= 90
+
     c
   end
 
@@ -135,9 +132,7 @@ module Mountain::SchemaDumper
     while i < sql.length
       c = sql.byte_at(i)
       if quote != 0
-        if c == quote
-          quote = 0
-        end
+        quote = 0 if c == quote
       elsif c == 39 || c == 34 || c == 96
         quote = c
       elsif c == 91
@@ -179,6 +174,7 @@ module Mountain::SchemaDumper
       elsif c == 41
         depth = depth - 1
         return i if depth == 0
+
         i = i + 1
       else
         i = i + 1
@@ -191,6 +187,7 @@ module Mountain::SchemaDumper
   def self.find_keyword(sql : String, start : Int, word : String) : Int
     width = word.length
     return -1 if width == 0
+
     quote = 0
     i = start
     while i + width <= sql.length
@@ -226,6 +223,7 @@ module Mountain::SchemaDumper
         after = i + width
         after_ok = after >= sql.length || !Mountain::SchemaDumper.is_ident_byte(sql.byte_at(after))
         return i if matched && before_ok && after_ok
+
         i = i + 1
       end
     end
@@ -243,6 +241,7 @@ module Mountain::SchemaDumper
   def self.identifier_at(sql : String, pos : Int) : String
     i = Mountain::SchemaDumper.skip_spaces(sql, pos)
     return "" if i >= sql.length
+
     c = sql.byte_at(i)
     if c == 34 || c == 96
       quote = c
@@ -283,22 +282,27 @@ module Mountain::SchemaDumper
   def self.definition_name(defn : String) : String
     s = defn.strip
     return "" if s.length == 0
+
     Mountain::SchemaDumper.identifier_at(s, 0)
   end
 
   def self.create_table_sql(table : String) : String
     r = Mountain::ORM.query("select sql from sqlite_master where type = 'table' and name = " + Mountain::ORM.sql_value(table))
     return "" if Mountain::DB.rows(r) <= 0
+
     Mountain::SchemaDumper.strip_sql_comments(Mountain::DB.get(r, 0, 0))
   end
 
   def self.create_table_body(table : String) : String
     sql = Mountain::SchemaDumper.create_table_sql(table)
     return "" if sql == ""
+
     open = Mountain::SchemaDumper.find_top_open_paren(sql)
     return "" if open < 0
+
     close = Mountain::SchemaDumper.matching_paren(sql, open)
     return "" if close < 0
+
     sql.substring(open + 1, close - open - 1)
   end
 
@@ -307,6 +311,7 @@ module Mountain::SchemaDumper
     Mountain::Schema.split_top_level(body, 44).each do |part|
       p = part.strip
       next if p == ""
+
       return p if Mountain::SchemaDumper.definition_name(p).downcase == name.downcase
     end
     ""
@@ -319,6 +324,7 @@ module Mountain::SchemaDumper
     while i < body.length
       pos = Mountain::SchemaDumper.find_keyword(body, i, "check")
       break if pos < 0
+
       j = Mountain::SchemaDumper.skip_spaces(body, pos + 5)
       if j < body.length && body.byte_at(j) == 40
         close = Mountain::SchemaDumper.matching_paren(body, j)
@@ -338,26 +344,33 @@ module Mountain::SchemaDumper
   def self.generated_expression(defn : String) : String
     pos = Mountain::SchemaDumper.find_keyword(defn, 0, "as")
     return "" if pos < 0
+
     j = Mountain::SchemaDumper.skip_spaces(defn, pos + 2)
     return "" unless j < defn.length && defn.byte_at(j) == 40
+
     close = Mountain::SchemaDumper.matching_paren(defn, j)
     return "" if close <= j
+
     defn.substring(j + 1, close - j - 1).strip
   end
 
   def self.generated_stored(defn : String) : Bool
     pos = Mountain::SchemaDumper.find_keyword(defn, 0, "as")
     return false if pos < 0
+
     j = Mountain::SchemaDumper.skip_spaces(defn, pos + 2)
     return false unless j < defn.length && defn.byte_at(j) == 40
+
     close = Mountain::SchemaDumper.matching_paren(defn, j)
     return false if close < 0
+
     Mountain::SchemaDumper.find_keyword(defn, close + 1, "stored") >= 0
   end
 
   def self.extract_collate(defn : String) : String
     pos = Mountain::SchemaDumper.find_keyword(defn, 0, "collate")
     return "" if pos < 0
+
     Mountain::SchemaDumper.identifier_at(defn, pos + 7)
   end
 
@@ -365,15 +378,13 @@ module Mountain::SchemaDumper
     exists = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'schema_migrations'")
     return "" if exists == 0
 
-    Mountain::DB.scalar(Mountain::ORM.db(), "select coalesce(max(version), '') from schema_migrations")
+    Mountain::DB.scalar(Mountain::ORM.db, "select coalesce(max(version), '') from schema_migrations")
   end
 
   def self.base_type(typ : String) : String
     low = typ.downcase.strip
     paren = low.index_of("(")
-    if paren >= 0
-      low = low.substring(0, paren)
-    end
+    low = low.substring(0, paren) if paren >= 0
     low.strip
   end
 
@@ -401,14 +412,14 @@ module Mountain::SchemaDumper
     return false if s == ""
 
     i = 0
-    if s.byte_at(0) == 45 || s.byte_at(0) == 43
-      i = 1
-    end
+    i = 1 if s.byte_at(0) == 45 || s.byte_at(0) == 43
     return false if i >= s.length
+
     start = i
     while i < s.length
       c = s.byte_at(i)
       return false if c < 48 || c > 57
+
       i = i + 1
     end
     i > start
@@ -419,9 +430,7 @@ module Mountain::SchemaDumper
     return false if s == ""
 
     i = 0
-    if s.byte_at(0) == 45 || s.byte_at(0) == 43
-      i = 1
-    end
+    i = 1 if s.byte_at(0) == 45 || s.byte_at(0) == 43
     digits = 0
     dots = 0
     while i < s.length
@@ -443,9 +452,7 @@ module Mountain::SchemaDumper
     dflt : String) : String
     line = "    t.column_raw " + Mountain::SchemaDumper.stone_string(name) + ", " + Mountain::SchemaDumper.stone_string(typ)
     line = line + ", null: false" if notnull
-    if dflt != "" && dflt != "NULL"
-      line = line + ", default_sql: " + Mountain::SchemaDumper.stone_string(dflt)
-    end
+    line = line + ", default_sql: " + Mountain::SchemaDumper.stone_string(dflt) if dflt != "" && dflt != "NULL"
     line
   end
 
@@ -458,12 +465,11 @@ module Mountain::SchemaDumper
     line = "    t."
     if base == "varchar" || base == "char" || base == "string"
       line = line + "string " + Mountain::SchemaDumper.stone_string(name)
-      if arg != "" && Mountain::SchemaDumper.is_int_literal(arg)
-        line = line + ", limit: " + arg
-      end
+      line = line + ", limit: " + arg if arg != "" && Mountain::SchemaDumper.is_int_literal(arg)
       line = line + ", null: false" if notnull
       if has_def
         return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+
         line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
       end
       return line
@@ -473,6 +479,7 @@ module Mountain::SchemaDumper
       line = line + ", null: false" if notnull
       if has_def
         return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+
         line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
       end
       return line
@@ -481,7 +488,10 @@ module Mountain::SchemaDumper
       line = line + "integer " + Mountain::SchemaDumper.stone_string(name)
       line = line + ", null: false" if notnull
       if has_def
-        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless Mountain::SchemaDumper.is_int_literal(dflt)
+        unless Mountain::SchemaDumper.is_int_literal(dflt)
+          return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
+        end
+
         line = line + ", default: " + dflt.strip
       end
       return line
@@ -490,7 +500,10 @@ module Mountain::SchemaDumper
       line = line + "bigint " + Mountain::SchemaDumper.stone_string(name)
       line = line + ", null: false" if notnull
       if has_def
-        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless Mountain::SchemaDumper.is_int_literal(dflt)
+        unless Mountain::SchemaDumper.is_int_literal(dflt)
+          return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
+        end
+
         line = line + ", default: " + dflt.strip
       end
       return line
@@ -513,7 +526,10 @@ module Mountain::SchemaDumper
       line = line + "float " + Mountain::SchemaDumper.stone_string(name)
       line = line + ", null: false" if notnull
       if has_def
-        return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless Mountain::SchemaDumper.is_float_literal(dflt)
+        unless Mountain::SchemaDumper.is_float_literal(dflt)
+          return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
+        end
+
         fval = dflt.strip
         fval = fval + ".0" if fval.index_of(".") < 0
         line = line + ", default: " + fval
@@ -529,6 +545,7 @@ module Mountain::SchemaDumper
       line = line + ", null: false" if notnull
       if has_def
         return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+
         line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
       end
       return line
@@ -538,6 +555,7 @@ module Mountain::SchemaDumper
       line = line + ", null: false" if notnull
       if has_def
         return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt) unless quoted
+
         line = line + ", default: " + Mountain::SchemaDumper.stone_string(Mountain::SchemaDumper.decode_sql_string(dflt))
       end
       return line
@@ -546,6 +564,7 @@ module Mountain::SchemaDumper
       line = line + "binary " + Mountain::SchemaDumper.stone_string(name)
       line = line + ", null: false" if notnull
       return line unless has_def
+
       return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
     end
     if base == "decimal" || base == "numeric"
@@ -562,6 +581,7 @@ module Mountain::SchemaDumper
       end
       line = line + ", null: false" if notnull
       return line unless has_def
+
       return Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
     end
     Mountain::SchemaDumper.raw_column_line(name, typ, notnull, dflt)
@@ -574,9 +594,8 @@ module Mountain::SchemaDumper
     n = Mountain::DB.rows(r)
     while i < n
       name = Mountain::DB.get(r, i, 2)
-      if name == ""
-        return ""
-      end
+      return "" if name == ""
+
       out = out + ", " if out != ""
       out = out + name
       i = i + 1
@@ -587,12 +606,14 @@ module Mountain::SchemaDumper
   def self.index_sql_from_master(index_name : String) : String
     r = Mountain::ORM.query("select sql from sqlite_master where type = 'index' and name = " + Mountain::ORM.sql_value(index_name))
     return "" if Mountain::DB.rows(r) <= 0
+
     Mountain::SchemaDumper.strip_sql_comments(Mountain::DB.get(r, 0, 0))
   end
 
   def self.clean_identifier_term(term : String) : String
     t = term.strip
     return t if t.length < 2
+
     first = t.byte_at(0)
     last = t.byte_at(t.length - 1)
     if (first == 34 && last == 34) || (first == 96 && last == 96)
@@ -636,12 +657,12 @@ module Mountain::SchemaDumper
   def self.index_where(index_name : String) : String
     sql = Mountain::SchemaDumper.index_sql_from_master(index_name)
     return "" if sql == ""
+
     pos = Mountain::SchemaDumper.find_keyword(sql, 0, "where")
     return "" if pos < 0
+
     out = sql.substring(pos + 5, sql.length - pos - 5).strip
-    if out.ends_with(";")
-      out = out.substring(0, out.length - 1).strip
-    end
+    out = out.substring(0, out.length - 1).strip if out.ends_with(";")
     out
   end
 
@@ -662,16 +683,12 @@ module Mountain::SchemaDumper
         name = Mountain::DB.get(info, i, 1)
         typ = Mountain::DB.get(info, i, 2).downcase
         pk = Mountain::DB.geti(info, i, 5)
-        if pk > 0 && name == "id" && (typ == "integer" || typ == "int" || typ == "bigint")
-          id_auto = true
-        end
+        id_auto = true if pk > 0 && name == "id" && (typ == "integer" || typ == "int" || typ == "bigint")
         i = i + 1
       end
     end
     out = out + "  create_table " + Mountain::SchemaDumper.stone_string(table)
-    if !id_auto
-      out = out + ", id: false"
-    end
+    out = out + ", id: false" unless id_auto
     out = out + " do |t|\n"
     composite_pk = ""
     i = 0
@@ -684,21 +701,17 @@ module Mountain::SchemaDumper
       pk = Mountain::DB.geti(info, i, 5)
       hidden = Mountain::DB.geti(info, i, 6)
       skip = (id_auto && pk > 0 && name == "id") || hidden == 1
-      if !skip
+      unless skip
         defn = Mountain::SchemaDumper.column_def_for(table, name)
         is_generated = hidden == 2 || hidden == 3
         line = ""
         if is_generated
           expr = Mountain::SchemaDumper.generated_expression(defn)
           stored = hidden == 3
-          if expr == ""
-            expr = "NULL"
-          end
+          expr = "NULL" if expr == ""
           line = "    t.generated_column " + Mountain::SchemaDumper.stone_string(name) + ", " + Mountain::SchemaDumper.stone_string(typ) + ", " + Mountain::SchemaDumper.stone_string(expr) + ", stored: " + (stored ? "true" : "false")
         elsif pk_count > 1 && pk > 0
-          if composite_pk != ""
-            composite_pk = composite_pk + ", "
-          end
+          composite_pk = composite_pk + ", " if composite_pk != ""
           composite_pk = composite_pk + name
           line = Mountain::SchemaDumper.column_definition(name, typ, notnull, dflt)
         elsif pk > 0
@@ -757,7 +770,7 @@ module Mountain::SchemaDumper
           on_update = Mountain::DB.get(fks, fi, 5)
           on_delete = Mountain::DB.get(fks, fi, 6)
           match = Mountain::DB.get(fks, fi, 7)
-          line = Mountain::SchemaDumper.column_indent()
+          line = Mountain::SchemaDumper.column_indent
           line = line + "t.foreign_key " + Mountain::SchemaDumper.stone_string(from_cols) + ", " + Mountain::SchemaDumper.stone_string(to_table) + ", " + Mountain::SchemaDumper.stone_string(to_cols)
           if on_delete != "" && on_delete.downcase != "no action"
             line = line + ", on_delete: " + Mountain::SchemaDumper.stone_string(on_delete.downcase)
@@ -789,15 +802,11 @@ module Mountain::SchemaDumper
         cols = Mountain::SchemaDumper.index_definition(idx_name)
         if cols != ""
           out_name = idx_name
-          if out_name.starts_with("sqlite_autoindex")
-            out_name = Mountain::Schema.index_name(table, cols)
-          end
+          out_name = Mountain::Schema.index_name(table, cols) if out_name.starts_with("sqlite_autoindex")
           line = "  add_index " + Mountain::SchemaDumper.stone_string(table) + ", " + Mountain::SchemaDumper.stone_string(cols) + ", unique: " + (uniq ? "true" : "false") + ", name: " + Mountain::SchemaDumper.stone_string(out_name)
           if partial
             predicate = Mountain::SchemaDumper.index_where(idx_name)
-            if predicate != ""
-              line = line + ", where: " + Mountain::SchemaDumper.stone_string(predicate)
-            end
+            line = line + ", where: " + Mountain::SchemaDumper.stone_string(predicate) if predicate != ""
           end
           out = out + line + "\n"
         end
@@ -810,7 +819,7 @@ module Mountain::SchemaDumper
   def self.dump_string : String
     out = "# This file is auto-generated from the current database schema.\n"
     out = out + "# Run `Mountain::SchemaDumper.dump(\"db/schema.stone\")` to refresh it.\n"
-    version = Mountain::SchemaDumper.schema_version()
+    version = Mountain::SchemaDumper.schema_version
     if version == ""
       out = out + "Mountain::Schema.define do\n"
     else
@@ -843,7 +852,7 @@ module Mountain::SchemaDumper
   end
 
   def self.dump(path : String = "db/schema.stone") : Bool
-    content = Mountain::SchemaDumper.dump_string()
+    content = Mountain::SchemaDumper.dump_string
     Mountain::SchemaDumper.write_file(path, content)
   end
 
@@ -852,10 +861,10 @@ module Mountain::SchemaDumper
   end
 
   def self.dump_default : Bool
-    Mountain::SchemaDumper.dump(Mountain::SchemaDumper.schema_path())
+    Mountain::SchemaDumper.dump(Mountain::SchemaDumper.schema_path)
   end
 
   def self.load : Bool
-    MountainSchemaRunner.run()
+    MountainSchemaRunner.run
   end
 end

@@ -1,13 +1,13 @@
 # Rails-like database task entry points.
-#
 #   Mountain::DatabaseTasks.migrate
 #   Mountain::DatabaseTasks.rollback(1)
 #   Mountain::DatabaseTasks.seed
 #   Mountain::DatabaseTasks.setup
 #   Mountain::DatabaseTasks.status
 module Mountain::DatabaseTasks
+
   def self.migrate : Bool
-    Mountain::Migrator.migrate_all()
+    Mountain::Migrator.migrate_all
   end
 
   def self.rollback(steps : Int = 1) : Bool
@@ -15,24 +15,25 @@ module Mountain::DatabaseTasks
   end
 
   def self.seed : Bool
-    Mountain::Seeds.run()
+    Mountain::Seeds.run
   end
 
   def self.setup : Bool
-    return false unless Mountain::Migrator.migrate_all()
-    Mountain::Seeds.run()
+    return false unless Mountain::Migrator.migrate_all
+
+    Mountain::Seeds.run
   end
 
   def self.status : Array(String)
-    Mountain::Migrator.status()
+    Mountain::Migrator.status
   end
 
   def self.schema_load : Bool
-    Mountain::SchemaDumper.load()
+    Mountain::SchemaDumper.load
   end
 
   def self.schema_path : String
-    Mountain::SchemaDumper.schema_path()
+    Mountain::SchemaDumper.schema_path
   end
 
   def self.set_schema_path(path : String)
@@ -48,7 +49,7 @@ module Mountain::DatabaseTasks
   end
 
   def self.dump_default_schema : Bool
-    Mountain::SchemaDumper.dump_default()
+    Mountain::SchemaDumper.dump_default
   end
 
   # Replays all migrations into a temporary SQLite database and returns the
@@ -59,9 +60,7 @@ module Mountain::DatabaseTasks
     base = "/tmp" if base == ""
     base = base + "/" unless base.ends_with("/")
     path = base + "mountain_schema_" + "#{Std::Time.now_ms()}_#{Std::Process.current}.db"
-    if Std::Fs.exists(path)
-      Std::Fs.remove(path)
-    end
+    Std::Fs.remove(path) if Std::Fs.exists(path)
     opened = Std::Sqlite.open(path)
     if opened.err?
       puts "cannot create temporary schema database: " + opened.error
@@ -69,35 +68,36 @@ module Mountain::DatabaseTasks
     end
     handle = opened.value
     Mountain::ORM.configure(handle)
-    ok = MountainMigrationRegistry.migrate_all()
+    ok = MountainMigrationRegistry.migrate_all
     content = ""
-    content = Mountain::SchemaDumper.dump_string() if ok
+    content = Mountain::SchemaDumper.dump_string if ok
     Std::Sqlite.close(handle)
-    if Std::Fs.exists(path)
-      Std::Fs.remove(path)
-    end
+    Std::Fs.remove(path) if Std::Fs.exists(path)
     if old.some?
       Mountain::ORM.configure(old.value.to_i)
     else
-      Mountain::ORM.disconnect()
+      Mountain::ORM.disconnect
     end
     content
   end
 
   # Canonical db/schema.stone regenerated from all migrations on a fresh DB.
   def self.schema_rebuild(path : String = "") : Bool
-    target = path == "" ? Mountain::SchemaDumper.schema_path() : path
-    content = Mountain::DatabaseTasks.schema_from_migrations()
+    target = path == "" ? Mountain::SchemaDumper.schema_path : path
+    content = Mountain::DatabaseTasks.schema_from_migrations
     return false if content == ""
+
     Mountain::SchemaDumper.write_file(target, content)
   end
 
   # Compares the committed schema with a fresh migration replay.
   def self.schema_check(path : String = "") : Bool
-    target = path == "" ? Mountain::SchemaDumper.schema_path() : path
+    target = path == "" ? Mountain::SchemaDumper.schema_path : path
     return false unless Std::Fs.exists(target)
-    content = Mountain::DatabaseTasks.schema_from_migrations()
+
+    content = Mountain::DatabaseTasks.schema_from_migrations
     return false if content == ""
+
     content == Std::Fs.read(target)
   end
 end

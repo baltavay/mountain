@@ -1,9 +1,10 @@
+# stonefmt: disable Style/OneModulePerFile
 # Kaminari-style pagination metadata and HTML renderer.
-#
 # Relations expose `page`, `per`, `pagination`, and Kaminari-like metadata:
 # `current_page`, `per_page`, `total_count`, `total_pages`, `first_page?`,
 # `last_page?`, `out_of_range?`, `next_page`, and `prev_page`.
 module Mountain::Pagination
+
   # Returns a normalized page number (minimum 1).
   def self.page_number(value : Int) : Int
     value < 1 ? 1 : value
@@ -59,8 +60,8 @@ module Mountain::Pagination
           end
           h.tag("span", class: "prev") do
             h.a(previous_label,
-              href: Mountain::Pagination.href(path, cur - 1, per, default_per),
-              rel: "prev")
+            href: Mountain::Pagination.href(path, cur - 1, per, default_per),
+            rel: "prev")
           end
         end
         show_gap = false
@@ -89,8 +90,8 @@ module Mountain::Pagination
         if cur < pages
           h.tag("span", class: "next") do
             h.a(next_label,
-              href: Mountain::Pagination.href(path, cur + 1, per, default_per),
-              rel: "next")
+            href: Mountain::Pagination.href(path, cur + 1, per, default_per),
+            rel: "next")
           end
           h.tag("span", class: "last") do
             h.a(last_label, href: Mountain::Pagination.href(path, pages, per, default_per))
@@ -119,7 +120,7 @@ module Mountain::Pagination::Navigation
   def total_pages : Int
     return 0 if @total_count <= 0
 
-    p = per_page()
+    p = per_page
     (@total_count + p - 1) / p
   end
 
@@ -128,15 +129,15 @@ module Mountain::Pagination::Navigation
   end
 
   def last_page? : Bool
-    @current_page >= total_pages()
+    @current_page >= total_pages
   end
 
   def out_of_range? : Bool
-    @current_page > total_pages()
+    @current_page > total_pages
   end
 
   def next_page : Option(Int)
-    return None if @current_page >= total_pages()
+    return None if @current_page >= total_pages
 
     Some(@current_page + 1)
   end
@@ -152,8 +153,8 @@ module Mountain::Pagination::Navigation
     next_label : String = "Next", last_label : String = "Last",
     truncate_label : String = "...", page_class : String = "page",
     nav_class : String = "pagination", aria_label : String = "pager") : String
-    Mountain::Pagination.render(@current_page, per_page(), @total_count, path,
-      default_per, first_label, previous_label, next_label, last_label,
-      truncate_label, page_class, nav_class, aria_label)
+    Mountain::Pagination.render(@current_page, per_page, @total_count, path,
+    default_per, first_label, previous_label, next_label, last_label,
+    truncate_label, page_class, nav_class, aria_label)
   end
 end

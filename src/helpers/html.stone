@@ -22,8 +22,10 @@ module Mountain::HTML
     i = 0
     while i < name.length
       c = name.byte_at(i)
-      ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 58 || c == 46 || c == 95
-      return false unless ok
+      letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+      digit = c >= 48 && c <= 57
+      punct = c == 45 || c == 58 || c == 46 || c == 95
+      return false unless letter || digit || punct
 
       i = i + 1
     end

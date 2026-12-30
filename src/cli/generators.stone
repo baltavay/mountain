@@ -1,3 +1,4 @@
+# stonefmt: disable Style/OneModulePerFile
 # Rails-like generator commands:
 #   generate migration NAME [field:type ...]
 #   generate model NAME [field:type ...] [--no-timestamps] [--skip-migration]
@@ -47,7 +48,7 @@ module Mountain::CLITasks::Generators
     i = 0
     while i < args.length
       a = args[i]
-      if !a.starts_with("-")
+      unless a.starts_with("-")
         if seen
           out.push(a)
         else
@@ -64,7 +65,7 @@ module Mountain::CLITasks::Generators
     i = 0
     while i < args.length
       a = args[i]
-      if !a.starts_with("-")
+      unless a.starts_with("-")
         raw = a
         typ = "string"
         colon = a.index_of(":")
@@ -111,9 +112,8 @@ module Mountain::CLITasks::Generators
 
   def self.migration_type(typ : String) : String
     t = typ.downcase
-    if t == "references"
-      return "references"
-    end
+    return "references" if t == "references"
+
     return "json" if t == "jsonb"
 
     valid = ["string", "text", "integer", "bigint", "boolean", "float", "decimal", "datetime", "timestamp", "date", "time", "json", "binary"]
@@ -145,9 +145,7 @@ module Mountain::CLITasks::Generators
         out = out + "      t." + Mountain::CLITasks::Generators.migration_type(field.type) + " :" + field.name + "\n"
       end
     end
-    if timestamps
-      out = out + "      t.timestamps\n"
-    end
+    out = out + "      t.timestamps\n" if timestamps
     out = out + "    end\n"
     out + "  end\nend\n"
   end
@@ -262,9 +260,8 @@ module Mountain::CLITasks::Generators
   end
 
   def self.run_scaffold(name : String, args : Array(String), root : String) : Bool
-    unless Mountain::CLITasks::Generators.run_model(name, args, root)
-      return false
-    end
+    return false unless Mountain::CLITasks::Generators.run_model(name, args, root)
+
     actions = ["index", "show", "new", "create", "edit", "update", "destroy"]
     module_name = Mountain::CLITasks::Support.module_name(name) + "Controller"
     path = "src/controllers/" + Mountain::CLITasks::Support.snake_path(name) + "_controller.stone"
@@ -284,9 +281,8 @@ module Mountain::CLITasks::Generators
       rest.push(args[i])
       i = i + 1
     end
-    if kind == "migration" || kind == "migrate"
-      return Mountain::CLITasks::Generators.run_migration(rest, root)
-    end
+    return Mountain::CLITasks::Generators.run_migration(rest, root) if kind == "migration" || kind == "migrate"
+
     if kind == "model"
       name = Mountain::CLITasks::Generators.first_name(rest)
       if name == ""

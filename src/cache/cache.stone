@@ -15,9 +15,8 @@ module Mountain::Cache
 
   def self.tags_string : String
     value = Std::Process.get(Mountain::Cache.tags_process_key)
-    if value.some?
-      return value.value
-    end
+    return value.value if value.some?
+
     ""
   end
 
@@ -44,10 +43,10 @@ module Mountain::Cache
   def self.tag(name : String)
     name = name.strip.downcase
     return if name == "" || !Mountain::Cache.active?
+
     current = Mountain::Cache.tags_string
-    if current != "" && ("," + current + ",").contains("," + name + ",")
-      return
-    end
+    return if current != "" && ("," + current + ",").contains("," + name + ",")
+
     if current == ""
       Std::Process.put(Mountain::Cache.tags_process_key, name)
     else
@@ -58,6 +57,7 @@ module Mountain::Cache
   # Merges a comma-separated tag list into the active collection.
   def self.include_tags(raw : String)
     return if raw == "" || !Mountain::Cache.active?
+
     rest = raw
     piece = ""
     while rest != ""
@@ -92,6 +92,7 @@ module Mountain::Cache
         next_rest = rest.substring(nl + 1, rest.length - nl - 1)
       end
       return true if line == key
+
       rest = next_rest
     end
     false
@@ -99,15 +100,18 @@ module Mountain::Cache
 
   def self.index_add(tag : String, key : String)
     return if tag == "" || key == ""
+
     idx = Mountain::Cache.index_key(tag)
     raw = Std::Cache.get(idx)
     return if Mountain::Cache.index_contains(raw, key)
+
     Std::Cache.set(idx, raw + key + "\n")
   end
 
   # Associates a cache key (or key prefix) with comma-separated tags.
   def self.bind(raw_tags : String, key : String)
     return if raw_tags == "" || key == ""
+
     rest = raw_tags
     tag = ""
     while rest != ""
@@ -137,6 +141,7 @@ module Mountain::Cache
   def self.invalidate(tag : String)
     tag = tag.strip.downcase
     return if tag == ""
+
     idx = Mountain::Cache.index_key(tag)
     raw = Std::Cache.get(idx)
     rest = raw
@@ -165,6 +170,7 @@ module Mountain::Cache
   def self.fetch(key : String, tags : Array(String) = []) : String
     cached = Std::Cache.get(key)
     return cached if cached != ""
+
     value = yield
     if value != ""
       Std::Cache.set(key, value)
@@ -175,13 +181,16 @@ module Mountain::Cache
 
   def self.valid_table_token(token : String) : Bool
     return false if token == ""
+
     c0 = token.byte_at(0)
     return false unless (c0 >= 97 && c0 <= 122) || c0 == 95
+
     i = 1
     while i < token.length
       c = token.byte_at(i)
       ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
       return false unless ok
+
       i = i + 1
     end
     true
@@ -276,6 +285,7 @@ module Mountain::Cache
 
   def self.track_tokens(tokens : Array(String))
     return if tokens.length == 0
+
     first = tokens[0]
     return unless first == "select" || first == "with" || first == "pragma"
 
@@ -294,16 +304,12 @@ module Mountain::Cache
             end
             if tok == "from"
               k = j + 1
-              if k + 2 < tokens.length && tokens[k] == "." && Mountain::Cache.valid_table_token(tokens[k + 1])
-                k = k + 2
-              end
+              k = k + 2 if k + 2 < tokens.length && tokens[k] == "." && Mountain::Cache.valid_table_token(tokens[k + 1])
               while k < tokens.length
                 t2 = tokens[k]
                 if t2 == ","
                   k = k + 1
-                  if k < tokens.length && Mountain::Cache.valid_table_token(tokens[k])
-                    Mountain::Cache.tag(tokens[k])
-                  end
+                  Mountain::Cache.tag(tokens[k]) if k < tokens.length && Mountain::Cache.valid_table_token(tokens[k])
                 elsif t2 == "select" || t2 == "where" || t2 == "group" || t2 == "order" || t2 == "limit" || t2 == "having" || t2 == "union" || t2 == "join" || t2 == "left" || t2 == "right" || t2 == "inner" || t2 == "outer" || t2 == "cross" || t2 == "on" || t2 == "using" || t2 == ")" || t2 == ";"
                   break
                 end
@@ -320,6 +326,7 @@ module Mountain::Cache
   # Records table dependencies for SELECT statements during a cached render.
   def self.track_sql(sql : String)
     return unless Mountain::Cache.active?
+
     tokens = Mountain::Cache.sql_tokens(sql)
     stmt : Array(String) = []
     i = 0
@@ -338,6 +345,7 @@ module Mountain::Cache
 
   def self.invalidate_tokens(tokens : Array(String))
     return if tokens.length == 0
+
     first = tokens[0]
     table = ""
     if first == "insert" || first == "replace"
@@ -351,9 +359,7 @@ module Mountain::Cache
       end
     elsif first == "update"
       i = 1
-      if i + 1 < tokens.length && tokens[i] == "or"
-        i = i + 2
-      end
+      i = i + 2 if i + 1 < tokens.length && tokens[i] == "or"
       table = tokens[i] if i < tokens.length
     elsif first == "delete"
       i = 0

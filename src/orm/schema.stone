@@ -1,5 +1,5 @@
+# stonefmt: disable Style/OneModulePerFile
 # Rails-like schema and table builder DSL for Mountain.
-#
 #   Mountain::Schema.define(version: "20261223000000") do |s|
 #     s.create_table "users" do |t|
 #       t.string "email", null: false
@@ -9,6 +9,7 @@
 #     s.add_index "users", "email", unique: true
 #   end
 module Mountain::Schema
+
   def self.no_default : String
     "__MOUNTAIN_SCHEMA_NO_DEFAULT__"
   end
@@ -20,23 +21,22 @@ module Mountain::Schema
     end
     if n.ends_with("y") && n.length > 1
       c = n.byte_at(n.length - 2)
-      if c != 97 && c != 101 && c != 105 && c != 111 && c != 117
-        return n.substring(0, n.length - 1) + "ies"
-      end
+      return n.substring(0, n.length - 1) + "ies" if c != 97 && c != 101 && c != 105 && c != 111 && c != 117
     end
     n + "s"
   end
 
   def self.simple_identifier?(s : String) : Bool
     return false if s.length == 0
+
     i = 0
     while i < s.length
       c = s.byte_at(i)
-      if i == 0 && c >= 48 && c <= 57
-        return false
-      end
+      return false if i == 0 && c >= 48 && c <= 57
+
       ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
       return false unless ok
+
       i = i + 1
     end
     true
@@ -148,9 +148,7 @@ module Mountain::Schema
     sql = Mountain::ORM.quote_ident(name) + " " + sql_type
     if primary_key
       sql = sql + " PRIMARY KEY"
-      if sql_type == "integer" || sql_type == "int" || sql_type == "bigint"
-        sql = sql + " AUTOINCREMENT"
-      end
+      sql = sql + " AUTOINCREMENT" if sql_type == "integer" || sql_type == "int" || sql_type == "bigint"
       return sql
     end
     sql = sql + " NOT NULL" unless null
@@ -164,25 +162,17 @@ module Mountain::Schema
     on_update : String = "", match : String = "") : String
     sql = "FOREIGN KEY (" + Mountain::Schema.quoted_columns_sql(column) + ") REFERENCES " + Mountain::ORM.quote_ident(table) + " (" + Mountain::Schema.quoted_columns_sql(primary_key) + ")"
     action = on_delete.strip
-    if action != "" && action.downcase != "no action"
-      sql = sql + " ON DELETE " + action
-    end
+    sql = sql + " ON DELETE " + action if action != "" && action.downcase != "no action"
     action = on_update.strip
-    if action != "" && action.downcase != "no action"
-      sql = sql + " ON UPDATE " + action
-    end
+    sql = sql + " ON UPDATE " + action if action != "" && action.downcase != "no action"
     action = match.strip
-    if action != "" && action.downcase != "none"
-      sql = sql + " MATCH " + action
-    end
+    sql = sql + " MATCH " + action if action != "" && action.downcase != "none"
     sql
   end
 
   def self.run_table(table : Mountain::Schema::Table, force : Bool,
     if_not_exists : Bool) : Bool
-    if force
-      Mountain::ORM.exec_value("drop table if exists " + Mountain::ORM.quote_ident(table.table_name))
-    end
+    Mountain::ORM.exec_value("drop table if exists " + Mountain::ORM.quote_ident(table.table_name)) if force
     Mountain::ORM.exec_value(table.to_sql(if_not_exists))
     table.after_statements.each do |sql|
       Mountain::ORM.exec_value(sql)
@@ -263,7 +253,7 @@ module Mountain::Schema
   # Rails schema.rb-style entry point.
   def self.define(version : String = "") : Bool
     Mountain::Migrator.ensure_table
-    dsl = Mountain::Schema::DSL.new()
+    dsl = Mountain::Schema::DSL.new
     yield dsl
     Mountain::Migrator.record(version) if version != ""
     true
@@ -327,7 +317,7 @@ module Mountain::Schema::Table
     has_default = default != "__MOUNTAIN_SCHEMA_NO_DEFAULT__"
     default_sql = has_default ? Mountain::ORM.sql_value(default) : ""
     define_column(name, type, null, default_sql, has_default, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def column_raw(name : String, type : String, null : Bool = true,
@@ -342,11 +332,9 @@ module Mountain::Schema::Table
     has_default = default != "__MOUNTAIN_SCHEMA_NO_DEFAULT__"
     default_sql = has_default ? Mountain::ORM.sql_value(default) : ""
     sql_type = "varchar"
-    if limit > 0
-      sql_type = sql_type + "(" + Mountain::ORM.int_to_str(limit) + ")"
-    end
+    sql_type = sql_type + "(" + Mountain::ORM.int_to_str(limit) + ")" if limit > 0
     define_column(name, sql_type, null, default_sql, has_default, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def text(name : String, null : Bool = true,
@@ -355,31 +343,31 @@ module Mountain::Schema::Table
     has_default = default != "__MOUNTAIN_SCHEMA_NO_DEFAULT__"
     default_sql = has_default ? Mountain::ORM.sql_value(default) : ""
     define_column(name, "text", null, default_sql, has_default, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def integer(name : String, null : Bool = true,
-    default : Int = -9223372036854775807, limit : Int = 0,
+    default : Int = -9_223_372_036_854_775_807, limit : Int = 0,
     unique : Bool = false, index : Bool = false)
-    has_default = default != -9223372036854775807
+    has_default = default != -9_223_372_036_854_775_807
     default_sql = has_default ? Mountain::ORM.int_to_str(default) : ""
     define_column(name, "integer", null, default_sql, has_default, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def int(name : String, null : Bool = true,
-    default : Int = -9223372036854775807, unique : Bool = false,
+    default : Int = -9_223_372_036_854_775_807, unique : Bool = false,
     index : Bool = false)
-    self.integer(name, null, default, 0, unique, index)
+    integer(name, null, default, 0, unique, index)
   end
 
   def bigint(name : String, null : Bool = true,
-    default : Int = -9223372036854775807, unique : Bool = false,
+    default : Int = -9_223_372_036_854_775_807, unique : Bool = false,
     index : Bool = false)
-    has_default = default != -9223372036854775807
+    has_default = default != -9_223_372_036_854_775_807
     default_sql = has_default ? Mountain::ORM.int_to_str(default) : ""
     define_column(name, "bigint", null, default_sql, has_default, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def boolean(name : String, null : Bool = true, default : Bool = false,
@@ -388,7 +376,7 @@ module Mountain::Schema::Table
     has = has_default || default
     default_sql = default ? "1" : "0"
     define_column(name, "boolean", null, has ? default_sql : "", has, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def float(name : String, null : Bool = true,
@@ -397,14 +385,14 @@ module Mountain::Schema::Table
     has_default = default != -1234567890.12345
     default_sql = has_default ? Mountain::ORM.float_to_str(default) : ""
     define_column(name, "float", null, default_sql, has_default, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def decimal(name : String, precision : Int = 10, scale : Int = 0,
     null : Bool = true, unique : Bool = false, index : Bool = false)
     sql_type = "decimal(" + Mountain::ORM.int_to_str(precision) + "," + Mountain::ORM.int_to_str(scale) + ")"
     define_column(name, sql_type, null, "", false, false, unique)
-    self.index(name, unique) if index
+    index(name, unique) if index
   end
 
   def datetime(name : String, null : Bool = true,
@@ -414,7 +402,7 @@ module Mountain::Schema::Table
     default_sql = has_default ? Mountain::ORM.sql_value(default) : ""
     sql_type = precision > 0 ? "datetime(" + Mountain::ORM.int_to_str(precision) + ")" : "datetime"
     define_column(name, sql_type, null, default_sql, has_default, false, false)
-    self.index(name, false) if index
+    index(name, false) if index
   end
 
   def timestamp(name : String, null : Bool = true,
@@ -423,7 +411,7 @@ module Mountain::Schema::Table
     has_default = default != "__MOUNTAIN_SCHEMA_NO_DEFAULT__"
     default_sql = has_default ? Mountain::ORM.sql_value(default) : ""
     define_column(name, "timestamp", null, default_sql, has_default, false, false)
-    self.index(name, false) if index
+    index(name, false) if index
   end
 
   def date(name : String, null : Bool = true,
@@ -432,7 +420,7 @@ module Mountain::Schema::Table
     has_default = default != "__MOUNTAIN_SCHEMA_NO_DEFAULT__"
     default_sql = has_default ? Mountain::ORM.sql_value(default) : ""
     define_column(name, "date", null, default_sql, has_default, false, false)
-    self.index(name, false) if index
+    index(name, false) if index
   end
 
   def time(name : String, null : Bool = true,
@@ -441,7 +429,7 @@ module Mountain::Schema::Table
     has_default = default != "__MOUNTAIN_SCHEMA_NO_DEFAULT__"
     default_sql = has_default ? Mountain::ORM.sql_value(default) : ""
     define_column(name, "time", null, default_sql, has_default, false, false)
-    self.index(name, false) if index
+    index(name, false) if index
   end
 
   def json(name : String, null : Bool = true,
@@ -460,12 +448,12 @@ module Mountain::Schema::Table
 
   def binary(name : String, null : Bool = true, index : Bool = false)
     define_column(name, "blob", null, "", false, false, false)
-    self.index(name, false) if index
+    index(name, false) if index
   end
 
   def timestamps(null : Bool = false)
-    self.datetime("created_at", null)
-    self.datetime("updated_at", null)
+    datetime("created_at", null)
+    datetime("updated_at", null)
   end
 
   def index(columns : String, unique : Bool = false, name : String = "", where : String = "")
@@ -480,26 +468,22 @@ module Mountain::Schema::Table
   def foreign_key(columns : String, table : String, primary_key : String = "id",
     on_delete : String = "", on_update : String = "", match : String = "")
     @foreign_keys.push(Mountain::Schema.foreign_key_sql(columns, table, primary_key,
-      on_delete, on_update, match))
+    on_delete, on_update, match))
   end
 
   def references(name : String, null : Bool = true, index : Bool = true,
     polymorphic : Bool = false, foreign_key : Bool = false,
     to_table : String = "", type : String = "integer")
     base = name
-    if base.ends_with("_id")
-      base = base.substring(0, base.length - 3)
-    end
+    base = base.substring(0, base.length - 3) if base.ends_with("_id")
     col = base + "_id"
     define_column(col, type, null, "", false, false, false)
-    if polymorphic
-      define_column(base + "_type", "varchar", null, "", false, false, false)
-    end
+    define_column(base + "_type", "varchar", null, "", false, false, false) if polymorphic
     if index
       if polymorphic
-        self.index(col + ", " + base + "_type", false)
+        index(col + ", " + base + "_type", false)
       else
-        self.index(col, false)
+        index(col, false)
       end
     end
     if foreign_key
@@ -558,25 +542,22 @@ module Mountain::Schema::DSL
   def create_table(name : String, id : Bool = true,
     primary_key : String = "id", force : Bool = false,
     if_not_exists : Bool = false) : Bool
-    if @reversing
-      return Mountain::Schema.drop_table(name, false)
-    end
+    return Mountain::Schema.drop_table(name, false) if @reversing
+
     t = Mountain::Schema::Table.new(name, id, primary_key)
     yield t
     Mountain::Schema.run_table(t, force, if_not_exists)
   end
 
   def drop_table(name : String, if_exists : Bool = true) : Bool
-    if @reversing
-      return irreversible("drop_table")
-    end
+    return irreversible("drop_table") if @reversing
+
     Mountain::Schema.drop_table(name, if_exists)
   end
 
   def rename_table(old_name : String, new_name : String) : Bool
-    if @reversing
-      return Mountain::Schema.rename_table(new_name, old_name)
-    end
+    return Mountain::Schema.rename_table(new_name, old_name) if @reversing
+
     Mountain::Schema.rename_table(old_name, new_name)
   end
 
@@ -584,9 +565,8 @@ module Mountain::Schema::DSL
     null : Bool = true,
     default : String = "__MOUNTAIN_SCHEMA_NO_DEFAULT__",
     unique : Bool = false) : Bool
-    if @reversing
-      return Mountain::Schema.remove_column(table, name)
-    end
+    return Mountain::Schema.remove_column(table, name) if @reversing
+
     Mountain::Schema.add_column(table, name, type, null, default, unique)
   end
 
@@ -596,32 +576,30 @@ module Mountain::Schema::DSL
     unique : Bool = false) : Bool
     if @reversing
       return irreversible("remove_column") if type == ""
+
       return Mountain::Schema.add_column(table, name, type, null, default, unique)
     end
     Mountain::Schema.remove_column(table, name)
   end
 
   def rename_column(table : String, old_name : String, new_name : String) : Bool
-    if @reversing
-      return Mountain::Schema.rename_column(table, new_name, old_name)
-    end
+    return Mountain::Schema.rename_column(table, new_name, old_name) if @reversing
+
     Mountain::Schema.rename_column(table, old_name, new_name)
   end
 
   def add_index(table : String, columns : String, unique : Bool = false,
     name : String = "", if_not_exists : Bool = true, where : String = "") : Bool
-    if @reversing
-      return Mountain::Schema.remove_index(table, columns, name, true)
-    end
+    return Mountain::Schema.remove_index(table, columns, name, true) if @reversing
+
     Mountain::Schema.add_index(table, columns, unique, name, if_not_exists, where)
   end
 
   def remove_index(table : String, columns : String = "",
     name : String = "", if_exists : Bool = true,
     unique : Bool = false, where : String = "") : Bool
-    if @reversing
-      return Mountain::Schema.add_index(table, columns, unique, name, false, where)
-    end
+    return Mountain::Schema.add_index(table, columns, unique, name, false, where) if @reversing
+
     Mountain::Schema.remove_index(table, columns, name, if_exists)
   end
 
@@ -640,15 +618,11 @@ module Mountain::Schema::DSL
         end
       end
       Mountain::Schema.remove_column(table, id_col)
-      if polymorphic
-        Mountain::Schema.remove_column(table, base + "_type")
-      end
+      Mountain::Schema.remove_column(table, base + "_type") if polymorphic
       return true
     end
     Mountain::Schema.add_column(table, id_col, type, null)
-    if polymorphic
-      Mountain::Schema.add_column(table, base + "_type", "varchar", null)
-    end
+    Mountain::Schema.add_column(table, base + "_type", "varchar", null) if polymorphic
     if index
       if polymorphic
         Mountain::Schema.add_index(table, id_col + ", " + base + "_type", false, "", true)
@@ -668,9 +642,8 @@ module Mountain::Schema::DSL
     base = reference
     base = base.substring(0, base.length - 3) if base.ends_with("_id")
     id_col = base + "_id"
-    if @reversing
-      return irreversible("remove_reference")
-    end
+    return irreversible("remove_reference") if @reversing
+
     if index
       if polymorphic
         Mountain::Schema.remove_index(table, id_col + ", " + base + "_type", "", true)
@@ -679,16 +652,13 @@ module Mountain::Schema::DSL
       end
     end
     Mountain::Schema.remove_column(table, id_col)
-    if polymorphic
-      Mountain::Schema.remove_column(table, base + "_type")
-    end
+    Mountain::Schema.remove_column(table, base + "_type") if polymorphic
     true
   end
 
   def execute(sql : String) : Bool
-    if @reversing
-      return irreversible("execute")
-    end
+    return irreversible("execute") if @reversing
+
     Mountain::Schema.execute(sql)
   end
 end

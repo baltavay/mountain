@@ -1,3 +1,4 @@
+# stonefmt: disable Style/OneModulePerFile
 # In-process full-page cache for anonymous public GET requests.
 module Mountain::PageCacheCursor
   rest : String
@@ -8,7 +9,7 @@ module Mountain::PageCacheCursor
   end
 
   def take(prefix : String) : Bool
-    if !@ok || !@rest.starts_with(prefix)
+    if @ok == false || @rest.starts_with(prefix) == false
       @ok = false
       return false
     end
@@ -82,8 +83,10 @@ module Mountain::PageCacheEntry
   def self.decode(raw : String) : Mountain::PageCacheEntry
     entry = Mountain::PageCacheEntry.new
     return entry if raw == ""
+
     cursor = Mountain::PageCacheCursor.new(raw)
     return entry unless cursor.take("v2|")
+
     ct = cursor.read_field
     hd = cursor.read_field
     gz = cursor.read_field
@@ -128,15 +131,23 @@ module Mountain::PageCache
 
   def request_cacheable?(ctx : Mountain::Context) : Bool
     return false if ctx.effective_method != "GET"
+
     return false if !ctx.format_known || !cacheable_path(ctx.path)
+
     return false if ctx.query.length != 0
+
     return false if ctx.has_request_header?("authorization")
+
     return false if ctx.has_request_header?("cookie")
+
     return false if ctx.has_request_header?("range")
+
     cc = ctx.request_header("cache-control").downcase
     return false if cc.contains("no-store") || cc.contains("no-cache")
+
     pragma = ctx.request_header("pragma").downcase
     return false if pragma.contains("no-cache")
+
     true
   end
 
@@ -147,9 +158,7 @@ module Mountain::PageCache
     while i < h.length
       low = h.name_at(i).downcase
       skip = low == "accept-encoding" || low == "connection" || low == "keep-alive" || low == "content-length" || low == "transfer-encoding"
-      unless skip
-        out = out + Mountain::PageCacheEntry.field(low) + Mountain::PageCacheEntry.field(h.value_at(i)) + ";"
-      end
+      out = out + Mountain::PageCacheEntry.field(low) + Mountain::PageCacheEntry.field(h.value_at(i)) + ";" unless skip
       i = i + 1
     end
     out
@@ -186,9 +195,8 @@ module Mountain::PageCache
         tok = rest.substring(0, comma) if comma >= 0
         tok = tok.strip.downcase
         if tok != ""
-          if tok == "*" || tok == "cookie" || tok == "authorization"
-            return "!"
-          end
+          return "!" if tok == "*" || tok == "cookie" || tok == "authorization"
+
           if tok != "accept-encoding"
             unless ("," + out + ",").contains("," + tok + ",")
               out = out + "," unless out == ""
@@ -208,16 +216,21 @@ module Mountain::PageCache
 
   def response_cacheable?(ctx : Mountain::Context, vary : String) : Bool
     return false if vary == "!"
+
     return false if ctx.response.status != 200
+
     body = ctx.response.body
     return false if body.length == 0
+
     return false if ctx.response.content_type == ""
+
     h = ctx.response.headers_obj
     i = 0
     while i < h.length
       name = h.name_at(i).downcase
       val = h.value_at(i)
       return false if name == "set-cookie"
+
       if name == "cache-control"
         low = val.downcase
         return false if low.contains("no-store") || low.contains("private") || low.contains("no-cache")
@@ -225,9 +238,8 @@ module Mountain::PageCache
       i = i + 1
     end
     nonce = ctx.attr("csp_nonce")
-    if nonce != "" && body.contains(nonce)
-      return false
-    end
+    return false if nonce != "" && body.contains(nonce)
+
     true
   end
 
@@ -240,9 +252,7 @@ module Mountain::PageCache
       low = name.downcase
       val = h.value_at(i)
       skip = low == "set-cookie" || low == "content-length" || low == "content-encoding" || low == "transfer-encoding" || low == "connection"
-      unless skip
-        out = out + name + ": " + val + "\r\n"
-      end
+      out = out + name + ": " + val + "\r\n" unless skip
       i = i + 1
     end
     out
@@ -250,6 +260,7 @@ module Mountain::PageCache
 
   def restore_headers(ctx : Mountain::Context, raw : String)
     return if raw == ""
+
     cached = Std::Http::Headers.parse(raw)
     existing = ctx.response.headers_obj
     restored = ","
@@ -311,9 +322,7 @@ module Mountain::PageCache
       low = name.downcase
       val = h.value_at(i)
       skip = low == "content-length" || low == "content-encoding" || low == "transfer-encoding" || low == "connection" || low == "vary" || low == "set-cookie"
-      unless skip
-        out = out + name + ": " + val + "\r\n"
-      end
+      out = out + name + ": " + val + "\r\n" unless skip
       i = i + 1
     end
     out
@@ -366,18 +375,26 @@ module Mountain::PageCache
   # path cannot replay application headers or Vary metadata.
   def fast_store(ctx : Mountain::Context, body : String, ct : String, gz : String, tags : String)
     return if body == "" || ct == ""
+
     return if ctx.has_request_header?("authorization") || ctx.has_request_header?("cookie")
+
     return if ctx.has_request_header?("range")
+
     return unless fast_request_headers_safe?(ctx)
+
     cc = ctx.request_header("cache-control").downcase
     return if cc.contains("no-store") || cc.contains("no-cache")
+
     pragma = ctx.request_header("pragma").downcase
     return if pragma.contains("no-cache")
+
     return if ctx.response.status != 200
+
     return unless fast_headers_vary_ok?(ctx)
 
     sig = Std::Http.fast_cache_key(ctx.http)
     return if sig == ""
+
     return if @prefix.length > 512
 
     base = "fp|" + @prefix + "|" + sig
@@ -393,6 +410,7 @@ module Mountain::PageCache
   def finish_fast_cache(ctx : Mountain::Context)
     body = ctx.attr("mountain.page_cache.fast_body")
     return if body == ""
+
     ct = ctx.attr("mountain.page_cache.fast_ct")
     gz = ctx.attr("mountain.page_cache.fast_gz")
     tags = ctx.attr("mountain.page_cache.fast_tags")
@@ -401,11 +419,14 @@ module Mountain::PageCache
     ctx.set_attr("mountain.page_cache.fast_gz", "")
     ctx.set_attr("mountain.page_cache.fast_tags", "")
     return if ct == ""
+
     return if ctx.response.status != 200
+
     current = ctx.response.body
     if current != body
       enc = ctx.get_header("Content-Encoding").downcase
       return unless enc.contains("gzip")
+
       return unless gz != ""
     end
     fast_store(ctx, body, ct, gz, tags)
@@ -422,9 +443,7 @@ module Mountain::PageCache
     meta_key = "pm|" + base
     vary_names = Std::Cache.get(meta_key)
     entry_key = base
-    if vary_names != ""
-      entry_key = base + "|" + vary_digest(ctx, vary_names)
-    end
+    entry_key = base + "|" + vary_digest(ctx, vary_names) if vary_names != ""
     cached = Mountain::PageCacheEntry.decode(Std::Cache.get(entry_key))
     if cached.valid
       ctx.response.status = 200
@@ -444,13 +463,11 @@ module Mountain::PageCache
       return
     end
 
-    Mountain::Cache.begin_collection()
+    Mountain::Cache.begin_collection
     nxt.call
-    tags = Mountain::Cache.end_collection()
+    tags = Mountain::Cache.end_collection
     vary = response_vary_tokens(ctx)
-    unless response_cacheable?(ctx, vary)
-      return
-    end
+    return unless response_cacheable?(ctx, vary)
 
     body = ctx.response.body
     ct = ctx.response.content_type
@@ -458,9 +475,7 @@ module Mountain::PageCache
     gz = ""
     if compressible_type(ct) && body.length >= 256
       candidate = Std::Compression.gzip(body)
-      if candidate.length > 0 && candidate.length < body.length
-        gz = candidate
-      end
+      gz = candidate if candidate.length > 0 && candidate.length < body.length
     end
 
     record = Mountain::PageCacheEntry.encode(ct, headers, gz, body)

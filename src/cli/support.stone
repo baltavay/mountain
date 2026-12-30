@@ -191,14 +191,12 @@ module Mountain::CLITasks::Support
   end
 
   def self.pluralize_snake(name : String) : String
-    if name.ends_with("y") && name.length > 1
-      return name.substring(0, name.length - 1) + "ies"
-    end
+    return name.substring(0, name.length - 1) + "ies" if name.ends_with("y") && name.length > 1
+
     return name if name.ends_with("s")
 
-    if name.ends_with("x") || name.ends_with("z") || name.ends_with("ch") || name.ends_with("sh")
-      return name + "es"
-    end
+    return name + "es" if name.ends_with("x") || name.ends_with("z") || name.ends_with("ch") || name.ends_with("sh")
+
     name + "s"
   end
 

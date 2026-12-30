@@ -21,7 +21,7 @@ module Mountain::ControllerBase
   def render_action_with_view(action : String, body : Proc(Void))
     @ctx.set_attr("mountain.action", action)
     run_view_action_callbacks(@ctx, action, body)
-    if !@ctx.halted && @ctx.attr("mountain.responded") == "" && @ctx.response.body == "" && @ctx.response.status == 200
+    if @ctx.halted == false && @ctx.attr("mountain.responded") == "" && @ctx.response.body == "" && @ctx.response.status == 200
       rendered = default_render(action)
       @ctx.write_format_body(@ctx.format, rendered) if rendered != ""
     end
@@ -87,6 +87,7 @@ module Mountain::ControllerBase
   def default_render(action : String) : String
     controller = @ctx.attr("mountain.controller")
     return @ctx.views.render(@ctx, controller, action) if controller != "" && @ctx.views.has?(controller, action)
+
     return action_not_found if !view_present?
 
     rendered = template_for(action)
@@ -290,12 +291,8 @@ module Mountain::ControllerBase
     status_code : Int = 0, notice : String = "", alert : String = "") : String
     code = status_code
     code = Mountain::Status.code(status) if code == 0
-    if notice != ""
-      @ctx.set_attr("mountain.flash.notice", notice)
-    end
-    if alert != ""
-      @ctx.set_attr("mountain.flash.alert", alert)
-    end
+    @ctx.set_attr("mountain.flash.notice", notice) if notice != ""
+    @ctx.set_attr("mountain.flash.alert", alert) if alert != ""
     if location != ""
       @ctx.redirect(location, code)
     elsif text != "" || plain != ""

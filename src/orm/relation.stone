@@ -1,9 +1,7 @@
 # Chainable ActiveRecord-style query relation.
-#
 # Model class methods (`where`, `all`, scopes, has_many associations) return
 # `Mountain::Relation(Model)`. Queries stay lazy until `to_a`, `first`, `last`,
 # `count`, etc. Chainable methods never mutate the receiver.
-#
 # Pagination follows Kaminari:
 #   Article.where(...).order("id desc").page(params.get("page")).per(params.get("per"), 25, 100)
 # The relation itself exposes `current_page`, `per_page`, `total_count`,
@@ -24,14 +22,12 @@ module Mountain::Relation(T)
   def where(conditions : String = "", order : String = "", limit : Int = 0,
     offset : Int = 0) : Mountain::Relation(T)
     merged = @conditions
-    if conditions.strip != ""
-      merged = merged == "" ? conditions : "(" + merged + ") and (" + conditions + ")"
-    end
+    merged = merged == "" ? conditions : "(" + merged + ") and (" + conditions + ")" if conditions.strip != ""
     new_order = order != "" ? order : @order_sql
     new_limit = limit > 0 ? limit : @limit_value
     new_offset = offset > 0 ? offset : @offset_value
     Mountain::Relation(T).new(merged, new_order, new_limit, new_offset,
-      @page_value, @per_page_value)
+    @page_value, @per_page_value)
   end
 
   def where_attributes(attrs : Hash(String, String), order : String = "",
@@ -45,30 +41,30 @@ module Mountain::Relation(T)
 
   def reorder(value : String) : Mountain::Relation(T)
     Mountain::Relation(T).new(@conditions, value, @limit_value, @offset_value,
-      @page_value, @per_page_value)
+    @page_value, @per_page_value)
   end
 
   def limit(value : Int) : Mountain::Relation(T)
     Mountain::Relation(T).new(@conditions, @order_sql, value, @offset_value,
-      @page_value, @per_page_value)
+    @page_value, @per_page_value)
   end
 
   def offset(value : Int) : Mountain::Relation(T)
     Mountain::Relation(T).new(@conditions, @order_sql, @limit_value, value,
-      @page_value, @per_page_value)
+    @page_value, @per_page_value)
   end
 
   # Sets the 1-based page for this relation (Kaminari `page`).
   def page(value : Int = 1) : Mountain::Relation(T)
     Mountain::Relation(T).new(@conditions, @order_sql, @limit_value,
-      @offset_value, Mountain::Pagination.page_number(value), @per_page_value)
+    @offset_value, Mountain::Pagination.page_number(value), @per_page_value)
   end
 
   # Sets the number of records per page (Kaminari `per`).
   def per(value : Int, default_per : Int = 25, max_per : Int = 100) : Mountain::Relation(T)
     n = Mountain::Pagination.per_page(value, default_per, max_per)
     Mountain::Relation(T).new(@conditions, @order_sql, @limit_value,
-      @offset_value, @page_value, n)
+    @offset_value, @page_value, n)
   end
 
   # Returns the normalized current page (1 when pagination was not requested).
@@ -79,6 +75,7 @@ module Mountain::Relation(T)
   # Returns the effective per-page size.
   def per_page : Int
     return @per_page_value if @per_page_value > 0
+
     return @limit_value if @limit_value > 0
 
     25
@@ -91,46 +88,46 @@ module Mountain::Relation(T)
 
   # Total number of records matching the relation conditions (ignoring page).
   def total_count : Int
-    count()
+    count
   end
 
   def total_pages : Int
-    total = total_count()
+    total = total_count
     return 0 if total <= 0
 
-    per = per_page()
+    per = per_page
     return 0 if per <= 0
 
     (total + per - 1) / per
   end
 
   def first_page? : Bool
-    current_page() <= 1
+    current_page <= 1
   end
 
   def last_page? : Bool
-    current_page() >= total_pages()
+    current_page >= total_pages
   end
 
   def out_of_range? : Bool
-    current_page() > total_pages()
+    current_page > total_pages
   end
 
   def next_page : Option(Int)
-    return None if current_page() >= total_pages()
+    return None if current_page >= total_pages
 
-    Some(current_page() + 1)
+    Some(current_page + 1)
   end
 
   def prev_page : Option(Int)
-    return None if current_page() <= 1
+    return None if current_page <= 1
 
-    Some(current_page() - 1)
+    Some(current_page - 1)
   end
 
   # Returns non-generic pagination metadata for views/helpers.
   def pagination : Mountain::Pagination::Navigation
-    Mountain::Pagination::Navigation.new(current_page(), per_page(), total_count())
+    Mountain::Pagination::Navigation.new(current_page, per_page, total_count)
   end
 
   def pagination_html(path : String, default_per : Int = 25,
@@ -138,26 +135,26 @@ module Mountain::Relation(T)
     next_label : String = "Next", last_label : String = "Last",
     truncate_label : String = "...", page_class : String = "page",
     nav_class : String = "pagination", aria_label : String = "pager") : String
-    pagination().render(path, default_per, first_label, previous_label,
-      next_label, last_label, truncate_label, page_class, nav_class, aria_label)
+    pagination.render(path, default_per, first_label, previous_label,
+    next_label, last_label, truncate_label, page_class, nav_class, aria_label)
   end
 
   def scoped_conditions : String
-    Mountain::ORM.and_conditions(T.__orm_scope_conditions(), @conditions)
+    Mountain::ORM.and_conditions(T.__orm_scope_conditions, @conditions)
   end
 
   def to_a : Array(T)
     order_by = @order_sql
-    order_by = T.primary_key() + " asc" if order_by == ""
+    order_by = T.primary_key + " asc" if order_by == ""
     limit_n = @limit_value
     offset_n = @offset_value
     if @page_value > 0
-      p = per_page()
+      p = per_page
       limit_n = p
       offset_n = (@page_value - 1) * p
     end
-    r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
-      scoped_conditions(), order_by, limit_n, offset_n)
+    r = Mountain::ORM.select(T.table_name, T.__orm_column_list,
+    scoped_conditions, order_by, limit_n, offset_n)
     out : Array(T) = []
     i = 0
     n = Mountain::DB.rows(r)
@@ -169,67 +166,63 @@ module Mountain::Relation(T)
   end
 
   def all : Array(T)
-    Mountain::Relation(T).new(@conditions, @order_sql, 0, 0).to_a()
+    Mountain::Relation(T).new(@conditions, @order_sql, 0, 0).to_a
   end
 
   def first : T
     order_by = @order_sql
-    order_by = T.primary_key() + " asc" if order_by == ""
-    r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
-      scoped_conditions(), order_by, 1, 0)
-    if Mountain::DB.rows(r) <= 0
-      return T.new()
-    end
+    order_by = T.primary_key + " asc" if order_by == ""
+    r = Mountain::ORM.select(T.table_name, T.__orm_column_list,
+    scoped_conditions, order_by, 1, 0)
+    return T.new if Mountain::DB.rows(r) <= 0
+
     T.__orm_from_row(r, 0)
   end
 
   def last : T
     order_by = @order_sql
     if order_by == ""
-      order_by = T.primary_key() + " desc"
+      order_by = T.primary_key + " desc"
     else
       order_by = Mountain::ORM.reverse_order(order_by)
     end
-    r = Mountain::ORM.select(T.table_name(), T.__orm_column_list(),
-      scoped_conditions(), order_by, 1, 0)
-    if Mountain::DB.rows(r) <= 0
-      return T.new()
-    end
+    r = Mountain::ORM.select(T.table_name, T.__orm_column_list,
+    scoped_conditions, order_by, 1, 0)
+    return T.new if Mountain::DB.rows(r) <= 0
+
     T.__orm_from_row(r, 0)
   end
 
   def find(id : Int) : T
-    pk = T.primary_key()
+    pk = T.primary_key
     cond = Mountain::ORM.quote_ident(pk) + " = " + Mountain::ORM.sql_int(id)
-    where(cond).first()
+    where(cond).first
   end
 
   def find_by(attrs : Hash(String, String)) : T
-    where_attributes(attrs).first()
+    where_attributes(attrs).first
   end
 
   def count : Int
-    Mountain::ORM.count_records(T.table_name(), scoped_conditions())
+    Mountain::ORM.count_records(T.table_name, scoped_conditions)
   end
 
   def exists? : Bool
-    count() > 0
+    count > 0
   end
 
   def length : Int
-    to_a().length
+    to_a.length
   end
 
   def empty? : Bool
-    count() == 0
+    count == 0
   end
 
   def delete_all : Bool
-    sql = "delete from " + Mountain::ORM.quote_ident(T.table_name())
-    cond = scoped_conditions()
-    if cond.strip != ""
-      sql = sql + " where " + cond
-    end
+    sql = "delete from " + Mountain::ORM.quote_ident(T.table_name)
+    cond = scoped_conditions
+    sql = sql + " where " + cond if cond.strip != ""
     Mountain::ORM.exec(sql)
   end
 
@@ -240,11 +233,10 @@ module Mountain::Relation(T)
       sets = sets + Mountain::ORM.quote_ident(column) + " = " + Mountain::ORM.sql_value(value)
     end
     return false if sets == ""
-    sql = "update " + Mountain::ORM.quote_ident(T.table_name()) + " set " + sets
-    cond = scoped_conditions()
-    if cond.strip != ""
-      sql = sql + " where " + cond
-    end
+
+    sql = "update " + Mountain::ORM.quote_ident(T.table_name) + " set " + sets
+    cond = scoped_conditions
+    sql = sql + " where " + cond if cond.strip != ""
     Mountain::ORM.exec(sql)
   end
 end

@@ -114,7 +114,7 @@ module Mountain::CSP
   end
 
   def header_value : String
-    self.header_value_for(@nonce_value)
+    header_value_for(@nonce_value)
   end
 
   # Builds the policy header using `nonce` for directives configured with a

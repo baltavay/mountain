@@ -167,7 +167,7 @@ module Mountain::Router
     body : Proc(Void))
     ctx.set_attr("mountain.action", action)
     controller.run_view_action_callbacks(ctx, action, body)
-    if !ctx.halted && ctx.attr("mountain.responded") == "" && ctx.response.body == "" && ctx.response.status == 200
+    if ctx.halted == false && ctx.attr("mountain.responded") == "" && ctx.response.body == "" && ctx.response.status == 200
       rendered = controller.default_render(action)
       ctx.write_format_body(ctx.format, rendered) if rendered != ""
     end
@@ -180,7 +180,7 @@ module Mountain::Router
     body : Proc(Void))
     ctx.set_attr("mountain.action", action)
     controller.run_view_action_callbacks(ctx, action, body)
-    if !ctx.halted && ctx.attr("mountain.responded") == "" && ctx.response.body == "" && ctx.response.status == 200
+    if ctx.halted == false && ctx.attr("mountain.responded") == "" && ctx.response.body == "" && ctx.response.status == 200
       rendered = controller.default_render(action)
       ctx.write_format_body(ctx.format, rendered) if rendered != ""
     end

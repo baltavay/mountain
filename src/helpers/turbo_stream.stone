@@ -2,6 +2,7 @@
 # Example:
 #   Mountain::TurboStream.replace("articles-table", table_html)
 module Mountain::TurboStream
+
   # Wraps `content` in `<turbo-stream action="…" target="…"><template>…`.
   def self.stream(action : String, target : String, content : String) : String
     Mountain::HTML.render do |h|
