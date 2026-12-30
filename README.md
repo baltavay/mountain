@@ -154,10 +154,11 @@ column shadows the generated getter (use `@column` inside the model for the raw
 stored value).
 
 `create`/`build`/`update`/`save` accept either a `Hash(String, String)` or a strong-params
-`Mountain::ParameterGroup`. ParameterGroup submissions use the generic column
-assignment plus model hooks (`validate_form_params`, `prepare_form_params`,
-`apply_form_params`, `cleanup_form_params`) for nested attributes and uploads;
-`Mountain::ParameterGroup` and Hash overloads coexist through Stone's method
+`Mountain::ParameterGroup`. ParameterGroup submissions assign permitted scalar
+columns present on the model and then call `save` (or `update`); form-only
+behavior such as nested attributes and uploads belongs in the application
+form/controller layer, not in the model; `Mountain::ParameterGroup` and Hash
+overloads coexist through Stone's method
 overloading. Strong parameters live in controllers, Rails-style:
 `params.require("article").permit_group([...], [nested keys])` returns a filtered
 group; scalar keys, nested attribute groups, and uploads outside the explicit

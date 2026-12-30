@@ -120,28 +120,11 @@ module Mountain::Record
 
   # ---- ParameterGroup (strong params) persistence ----
   #
-  # Scalar columns are assigned generically; nested attributes and attachments
-  # are handled by model hooks, matching Rails' accepts_nested_attributes_for
-  # and ActiveStorage callbacks.
+  # Assigns the permitted scalar columns present on the model, then saves.
+  # Form-only behavior (nested attributes, uploads, slugs) belongs in the
+  # application form/controller layer, not in the model.
 
-  def validate_form_params(group : Mountain::ParameterGroup, creating : Bool) : Bool
-    true
-  end
-
-  def prepare_form_params(group : Mountain::ParameterGroup,
-    attrs : Hash(String, String), creating : Bool) : Hash(String, String)
-    attrs
-  end
-
-  def apply_form_params(group : Mountain::ParameterGroup, creating : Bool) : Bool
-    true
-  end
-
-  def cleanup_form_params(group : Mountain::ParameterGroup, creating : Bool)
-  end
-
-  def form_params_attributes(group : Mountain::ParameterGroup,
-    creating : Bool) : Hash(String, String)
+  def form_params_attributes(group : Mountain::ParameterGroup) : Hash(String, String)
     out : Hash(String, String) = {}
     columns = attributes()
     group.keys.each do |key|
@@ -151,20 +134,10 @@ module Mountain::Record
     out
   end
 
-  # Assigns scalar params, saves, then runs model form hooks for nested
-  # attributes/uploads. Response-visible failures roll back via model hooks.
   def save(group : Mountain::ParameterGroup) : Bool
-    creating = new_record?
-    return false unless validate_form_params(group, creating)
-    attrs = form_params_attributes(group, creating)
-    attrs = prepare_form_params(group, attrs, creating)
+    attrs = form_params_attributes(group)
     assign_attributes(attrs) unless attrs.size == 0
-    ok = save()
-    if ok
-      ok = apply_form_params(group, creating)
-    end
-    cleanup_form_params(group, creating) unless ok
-    ok
+    save()
   end
 
   def destroy : Bool
