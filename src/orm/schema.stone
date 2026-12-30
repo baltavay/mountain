@@ -27,22 +27,79 @@ module Mountain::Schema
     n + "s"
   end
 
+  def self.simple_identifier?(s : String) : Bool
+    return false if s.length == 0
+    i = 0
+    while i < s.length
+      c = s.byte_at(i)
+      if i == 0 && c >= 48 && c <= 57
+        return false
+      end
+      ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+      return false unless ok
+      i = i + 1
+    end
+    true
+  end
+
+  # Splits a SQL comma-separated list without splitting commas inside
+  # parentheses, quoted strings, or quoted identifiers.
+  def self.split_top_level(s : String, sep : Int = 44) : Array(String)
+    out : Array(String) = []
+    buf = ""
+    depth = 0
+    quote = 0
+    i = 0
+    while i < s.length
+      c = s.byte_at(i)
+      ch = s.substring(i, 1)
+      if quote != 0
+        buf = buf + ch
+        if c == quote
+          if (quote == 39 || quote == 34 || quote == 96) && i + 1 < s.length && s.byte_at(i + 1) == quote
+            buf = buf + s.substring(i + 1, 1)
+            i = i + 2
+          else
+            quote = 0
+            i = i + 1
+          end
+        else
+          i = i + 1
+        end
+      elsif c == 39 || c == 34 || c == 96
+        quote = c
+        buf = buf + ch
+        i = i + 1
+      elsif c == 91
+        quote = 93
+        buf = buf + ch
+        i = i + 1
+      elsif c == 40
+        depth = depth + 1
+        buf = buf + ch
+        i = i + 1
+      elsif c == 41
+        depth = depth - 1 if depth > 0
+        buf = buf + ch
+        i = i + 1
+      elsif c == sep && depth == 0
+        out.push(buf)
+        buf = ""
+        i = i + 1
+      else
+        buf = buf + ch
+        i = i + 1
+      end
+    end
+    out.push(buf)
+    out
+  end
+
   def self.column_parts(columns : String) : Array(String)
     out : Array(String) = []
-    rest = columns
-    guard = 0
-    while rest != "" && guard < 100
-      comma = rest.index_of(",")
-      part = rest
-      if comma >= 0
-        part = rest.substring(0, comma)
-        rest = rest.substring(comma + 1, rest.length - comma - 1)
-      else
-        rest = ""
-      end
+    Mountain::Schema.split_top_level(columns, 44).each do |part|
       p = part.strip
       out.push(p) if p != ""
-      guard = guard + 1
     end
     out
   end
@@ -51,7 +108,12 @@ module Mountain::Schema
     out = ""
     Mountain::Schema.column_parts(columns).each do |col|
       out = out + ", " if out != ""
-      out = out + Mountain::ORM.quote_ident(col)
+      if Mountain::Schema.simple_identifier?(col)
+        out = out + Mountain::ORM.quote_ident(col)
+      else
+        # Expressions and column modifiers (DESC, COLLATE, ...) are emitted raw.
+        out = out + col
+      end
     end
     out
   end
@@ -98,8 +160,22 @@ module Mountain::Schema
   end
 
   def self.foreign_key_sql(column : String, table : String,
-    primary_key : String = "id") : String
-    "FOREIGN KEY (" + Mountain::ORM.quote_ident(column) + ") REFERENCES " + Mountain::ORM.quote_ident(table) + " (" + Mountain::ORM.quote_ident(primary_key) + ")"
+    primary_key : String = "id", on_delete : String = "",
+    on_update : String = "", match : String = "") : String
+    sql = "FOREIGN KEY (" + Mountain::Schema.quoted_columns_sql(column) + ") REFERENCES " + Mountain::ORM.quote_ident(table) + " (" + Mountain::Schema.quoted_columns_sql(primary_key) + ")"
+    action = on_delete.strip
+    if action != "" && action.downcase != "no action"
+      sql = sql + " ON DELETE " + action
+    end
+    action = on_update.strip
+    if action != "" && action.downcase != "no action"
+      sql = sql + " ON UPDATE " + action
+    end
+    action = match.strip
+    if action != "" && action.downcase != "none"
+      sql = sql + " MATCH " + action
+    end
+    sql
   end
 
   def self.run_table(table : Mountain::Schema::Table, force : Bool,
@@ -200,6 +276,8 @@ module Mountain::Schema::Table
   column_names : Array(String) = []
   after_statements : Array(String) = []
   foreign_keys : Array(String) = []
+  checks : Array(String) = []
+  table_constraints : Array(String) = []
   has_primary_key : Bool = false
   want_id : Bool = false
   id_name : String = "id"
@@ -224,6 +302,23 @@ module Mountain::Schema::Table
 
   def primary_key(name : String, type : String = "integer")
     define_column(name, type, false, "", false, true, false)
+  end
+
+  def generated_column(name : String, type : String, expression : String,
+    stored : Bool = false)
+    @column_names.push(name)
+    sql = Mountain::ORM.quote_ident(name) + " " + type + " GENERATED ALWAYS AS (" + expression + ")"
+    sql = sql + (stored ? " STORED" : " VIRTUAL")
+    @columns.push(sql)
+  end
+
+  def check(expression : String)
+    @checks.push("CHECK (" + expression + ")")
+  end
+
+  def composite_primary_key(columns : String)
+    @has_primary_key = true
+    @table_constraints.push("PRIMARY KEY (" + Mountain::Schema.quoted_columns_sql(columns) + ")")
   end
 
   def column(name : String, type : String, null : Bool = true,
@@ -382,13 +477,10 @@ module Mountain::Schema::Table
     @after_statements.push(sql)
   end
 
-  def foreign_key(columns : String, table : String, primary_key : String = "id")
-    parts = Mountain::Schema.column_parts(columns)
-    if parts.length == 1
-      @foreign_keys.push(Mountain::Schema.foreign_key_sql(parts[0], table, primary_key))
-      return
-    end
-    # Composite foreign keys are not emitted automatically; callers can use execute.
+  def foreign_key(columns : String, table : String, primary_key : String = "id",
+    on_delete : String = "", on_update : String = "", match : String = "")
+    @foreign_keys.push(Mountain::Schema.foreign_key_sql(columns, table, primary_key,
+      on_delete, on_update, match))
   end
 
   def references(name : String, null : Bool = true, index : Bool = true,
@@ -426,6 +518,12 @@ module Mountain::Schema::Table
     end
     @foreign_keys.each do |fk|
       parts.push(fk)
+    end
+    @checks.each do |check_sql|
+      parts.push(check_sql)
+    end
+    @table_constraints.each do |constraint|
+      parts.push(constraint)
     end
     sql = "create table "
     sql = sql + "if not exists " if if_not_exists

@@ -29,6 +29,8 @@ module Mountain::CLI
     out = out + "  db:setup                      Run migrations and seeds\n"
     out = out + "  db:schema:dump                Dump database schema to db/schema.stone\n"
     out = out + "  db:schema:load                Load db/schema.stone\n"
+    out = out + "  db:schema:rebuild             Rebuild db/schema.stone from fresh migrations\n"
+    out = out + "  db:schema:check               Verify db/schema.stone matches fresh migrations\n"
     out = out + "  db:status                     Show current and pending migrations\n\n"
     out = out + "Credentials:\n"
     out = out + "  credentials:edit [-e ENV]     Create or edit encrypted YAML credentials\n"
@@ -117,6 +119,16 @@ module Mountain::CLI
     if command == "db:schema:load"
       ok = Mountain::DatabaseTasks.schema_load
       puts ok ? "schema loaded" : "schema load failed"
+      return ok
+    end
+    if command == "db:schema:rebuild"
+      ok = Mountain::DatabaseTasks.schema_rebuild
+      puts ok ? "schema rebuilt" : "schema rebuild failed"
+      return ok
+    end
+    if command == "db:schema:check"
+      ok = Mountain::DatabaseTasks.schema_check
+      puts ok ? "schema ok" : "schema mismatch"
       return ok
     end
     if command == "db:status"

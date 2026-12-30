@@ -596,6 +596,16 @@ describe "mountain" do
     expect(r.output).to eq("dump=true|partial=true|load=true/true")
   end
 
+  it "preserves advanced SQLite schema features in dumps" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/schema-features"))
+    expect(r.output).to eq("gen=true|coll=true|check=true|fk=true|expr=true|order=true|view=true|trg=true|pk=true")
+  end
+
+  it "rebuilds and checks schema against fresh migrations" do
+    r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/schema-rebuild-check"))
+    expect(r.output).to eq("rebuilt=true|check=true|tables=true|bad=false|live=true")
+  end
+
   it "runs rake-like tasks" do
     bin = state.tmp + "/app"
     list = MountainSpecHelper.run(MountainSpecHelper.quote(bin) + " rake list")
@@ -733,6 +743,42 @@ describe "mountain" do
     expect(c.status).to eq(0)
     r = MountainSpecHelper.run(MountainSpecHelper.quote(bin))
     expect(r.output).to eq("rendered:raw\nbody=\nresources")
+    MountainSpecHelper.rm_rf(tmp)
+  end
+
+  it "keeps generated schema columns read-only in ORM writes" do
+    tmp = MountainSpecHelper.tmpdir
+    app_root = tmp + "/generated_model_app"
+    MountainSpecHelper.mkdirs(app_root + "/db")
+    MountainSpecHelper.write(app_root + "/db/schema.stone", "Mountain::Schema.define do\n  create_table \"persons\" do |t|\n    t.string \"name\"\n    t.generated_column \"name_len\", \"integer\", \"length(name)\", stored: true\n  end\nend\n")
+    MountainSpecHelper.write(app_root + "/person.stone", "module Person\n  include Mountain::Record\nend\n")
+    abs_root = MountainSpecHelper.root
+    abs_root = Std::Fs.capture("pwd").strip if abs_root == "."
+    main = "require \"" + abs_root + "/src/mountain\"\nrequire \"./db/schema\"\nrequire \"./person\"\n\n"
+    main = main + "res = Std::Sqlite.open(\"" + app_root + "/gen.db\")\nMountain::ORM.configure(res.value)\n"
+    main = main + "Mountain::SchemaDumper.load()\np = Person.build({\"name\" => \"Alice\"})\nok = p.save()\nq = Person.find(p.id)\n"
+    main = main + "puts ok\nputs q.name_len\nputs q.name\n"
+    MountainSpecHelper.write(app_root + "/main.stone", main)
+    bin = tmp + "/generated_model"
+    c = MountainSpecHelper.run(MountainSpecHelper.quote(MountainSpecHelper.stonec) + " " + MountainSpecHelper.quote(app_root + "/main.stone") + " -o " + MountainSpecHelper.quote(bin))
+    expect(c.status).to eq(0)
+    r = MountainSpecHelper.run(MountainSpecHelper.quote(bin))
+    expect(r.output).to eq("true\n5\nAlice")
+    MountainSpecHelper.rm_rf(tmp)
+  end
+
+  it "rejects duplicate schema table declarations" do
+    tmp = MountainSpecHelper.tmpdir
+    app_root = tmp + "/duplicate_schema_app"
+    MountainSpecHelper.mkdirs(app_root + "/db")
+    MountainSpecHelper.write(app_root + "/db/schema.stone", "Mountain::Schema.define do\n  create_table \"widgets\" do |t|\n    t.string \"name\"\n  end\n  create_table \"widgets\" do |t|\n    t.string \"title\"\n  end\nend\n")
+    abs_root = MountainSpecHelper.root
+    abs_root = Std::Fs.capture("pwd").strip if abs_root == "."
+    MountainSpecHelper.write(app_root + "/main.stone", "require \"" + abs_root + "/src/mountain\"\nrequire \"./db/schema\"\n")
+    bin = tmp + "/duplicate_schema"
+    c = MountainSpecHelper.run(MountainSpecHelper.quote(MountainSpecHelper.stonec) + " " + MountainSpecHelper.quote(app_root + "/main.stone") + " -o " + MountainSpecHelper.quote(bin))
+    expect(c.status).not_to eq(0)
+    expect(c.output).to contain("duplicate schema table")
     MountainSpecHelper.rm_rf(tmp)
   end
 

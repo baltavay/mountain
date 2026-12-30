@@ -1449,6 +1449,50 @@ app.get("/schema-dump") do |ctx|
   end
 end
 
+app.get("/schema-features") do |ctx|
+  path = root + "/schema_features.db"
+  Std::Fs.run("rm -f " + path)
+  handle = Std::Sqlite.open(path)
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    Mountain::ORM.exec("create table parents (a integer not null, b text collate nocase not null, name text collate nocase, score integer generated always as (length(name)) stored, primary key (a, b), check (length(name) > 0))")
+    Mountain::ORM.exec("create table children (id integer primary key autoincrement, pa integer, pb text, x real not null default 0, note text, constraint fk_parent foreign key (pa, pb) references parents (a, b) on delete cascade on update set null, check (x >= 0))")
+    Mountain::ORM.exec("create index idx_children_lower_note on children (lower(note)) where note is not null")
+    Mountain::ORM.exec("create index idx_children_order on children (x desc, note collate nocase)")
+    Mountain::ORM.exec("create view v_children as select id, note from children")
+    Mountain::ORM.exec("create trigger trg_children after insert on children begin update children set x = 0 where id = new.id; end")
+    content = Mountain::SchemaDumper.dump_string()
+    gen_ok = content.contains("t.generated_column \"score\", \"INTEGER\", \"length(name)\", stored: true")
+    coll_ok = content.contains("t.column_raw \"name\", \"TEXT COLLATE nocase\"")
+    check_ok = content.contains("t.check \"x >= 0\"") && content.contains("t.check \"length(name) > 0\"")
+    fk_ok = content.contains("t.foreign_key \"pa, pb\", \"parents\", \"a, b\", on_delete: \"cascade\", on_update: \"set null\"")
+    expr_ok = content.contains("add_index \"children\", \"lower(note)\"") && content.contains("where: \"note is not null\"")
+    order_ok = content.contains("add_index \"children\", \"x desc, note collate nocase\"")
+    view_ok = content.contains("execute \"CREATE VIEW v_children")
+    trg_ok = content.contains("execute \"CREATE TRIGGER trg_children")
+    pk_ok = content.contains("t.composite_primary_key \"a, b\"")
+    ctx.text("gen=#{gen_ok}|coll=#{coll_ok}|check=#{check_ok}|fk=#{fk_ok}|expr=#{expr_ok}|order=#{order_ok}|view=#{view_ok}|trg=#{trg_ok}|pk=#{pk_ok}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/schema-rebuild-check") do |ctx|
+  live_handle = Std::Sqlite.open(root + "/mvc.db")
+  Mountain::ORM.configure(live_handle.value)
+  rebuilt_path = root + "/rebuilt_schema.stone"
+  rebuilt = Mountain::DatabaseTasks.schema_rebuild(rebuilt_path)
+  checked = Mountain::DatabaseTasks.schema_check(rebuilt_path)
+  content = Std::Fs.read(rebuilt_path)
+  has_tables = content.contains("migration_demos") && content.contains("inferred_things")
+  bad_path = root + "/bad_schema.stone"
+  Std::Fs.write(bad_path, "Mountain::Schema.define do\nend\n")
+  rejected = Mountain::DatabaseTasks.schema_check(bad_path)
+  # Active connection must be restored after temporary replays.
+  live = Mountain::ORM.scalar_int("select count(*) from sqlite_master where type = 'table' and name = 'widgets'") == 1
+  ctx.text("rebuilt=#{rebuilt}|check=#{checked}|tables=#{has_tables}|bad=#{rejected}|live=#{live}")
+end
+
 app.get("/migration-file-syntax") do |ctx|
   path = root + "/migration_file_syntax.db"
   Std::Fs.run("rm -f " + path)
