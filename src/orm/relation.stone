@@ -3,9 +3,7 @@
 # `Mountain::Relation(Model)`. Queries stay lazy until `to_a`, `first`, `last`,
 # `count`, etc. Chainable methods never mutate the receiver.
 # Pagination follows Kaminari:
-#   Article.where(...).order("id desc").page(params.get("page")).per(params.get("per"), 25, 100)
-# The relation itself exposes `current_page`, `per_page`, `total_count`,
-# `total_pages`, `pagination`, and relation metadata helpers.
+#   Article.where(published: true).order("id desc").page(params.get("page")).per(params.get("per"), 25, 100)
 module Mountain::Relation(T)
   conditions : String = ""
   order_sql : String = ""
@@ -19,24 +17,134 @@ module Mountain::Relation(T)
     @page_value : Int = 0, @per_page_value : Int = 0)
   end
 
-  def where(conditions : String = "", order : String = "", limit : Int = 0,
-    offset : Int = 0) : Mountain::Relation(T)
-    merged = @conditions
-    merged = merged == "" ? conditions : "(" + merged + ") and (" + conditions + ")" if conditions.strip != ""
-    new_order = order != "" ? order : @order_sql
-    new_limit = limit > 0 ? limit : @limit_value
-    new_offset = offset > 0 ? offset : @offset_value
-    Mountain::Relation(T).new(merged, new_order, new_limit, new_offset,
+  def condition_sql : String
+    @conditions
+  end
+
+  def order_sql_value : String
+    @order_sql
+  end
+
+  def limit_value_num : Int
+    @limit_value
+  end
+
+  def offset_value_num : Int
+    @offset_value
+  end
+
+  def add_condition(condition : String) : Mountain::Relation(T)
+    merged = Mountain::ORM.and_conditions(@conditions, condition)
+    Mountain::Relation(T).new(merged, @order_sql, @limit_value, @offset_value,
     @page_value, @per_page_value)
+  end
+
+  # `where("name = 'x'")`, `where(id: 5)`, `where({"id" => "5"})`,
+  # `where("id = ?", 5)`, `where("id = ? and name = ?", [id, name])`,
+  # and `where("id = :id", {"id" => id})`.
+  def where(conditions : String = "") : Mountain::Relation(T)
+    add_condition(conditions)
+  end
+
+  def where(attrs : Hash(String, String)) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.conditions_sql(attrs))
+  end
+
+  def where(conditions : String, value : String) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.bind_positional(conditions, [value]))
+  end
+
+  def where(conditions : String, value : Int) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.bind_positional(conditions, [Mountain::ORM.int_to_str(value)]))
+  end
+
+  def where(conditions : String, value : Bool) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.bind_positional(conditions, [Mountain::ORM.bool_to_str(value)]))
+  end
+
+  def where(conditions : String, value : Float) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.bind_positional(conditions, [Mountain::ORM.float_to_str(value)]))
+  end
+
+  def where(conditions : String, values : Array(String)) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.bind_positional(conditions, values))
+  end
+
+  def where(conditions : String, bindings : Hash(String, String)) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.bind_named(conditions, bindings))
+  end
+
+  # `where_not("id = 1")`, `where_not(slug: "x")` (ActiveRecord `where.not`).
+  def where_not(conditions : String) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.negate_condition(conditions))
+  end
+
+  def where_not(attrs : Hash(String, String)) : Mountain::Relation(T)
+    return self if attrs.empty?
+
+    add_condition(Mountain::ORM.negate_condition(Mountain::ORM.conditions_sql(attrs)))
+  end
+
+  def where_not(conditions : String, value : String) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.negate_condition(Mountain::ORM.bind_positional(conditions, [value])))
+  end
+
+  def where_not(conditions : String, value : Int) : Mountain::Relation(T)
+    bound = Mountain::ORM.bind_positional(conditions, [Mountain::ORM.int_to_str(value)])
+    add_condition(Mountain::ORM.negate_condition(bound))
+  end
+
+  def where_not(conditions : String, value : Bool) : Mountain::Relation(T)
+    bound = Mountain::ORM.bind_positional(conditions, [Mountain::ORM.bool_to_str(value)])
+    add_condition(Mountain::ORM.negate_condition(bound))
+  end
+
+  def where_not(conditions : String, values : Array(String)) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.negate_condition(Mountain::ORM.bind_positional(conditions, values)))
+  end
+
+  def where_in(column : String, values : Array(String)) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.in_condition(column, values))
+  end
+
+  def where_in(column : String, values : Array(Int)) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.in_condition_ints(column, values))
+  end
+
+  def where_not_in(column : String, values : Array(String)) : Mountain::Relation(T)
+    return self if values.length == 0
+
+    add_condition(Mountain::ORM.negate_condition(Mountain::ORM.in_condition(column, values)))
+  end
+
+  def where_not_in(column : String, values : Array(Int)) : Mountain::Relation(T)
+    return self if values.length == 0
+
+    add_condition(Mountain::ORM.negate_condition(Mountain::ORM.in_condition_ints(column, values)))
+  end
+
+  def where_null(column : String) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.quote_ident(column) + " is null")
+  end
+
+  def where_not_null(column : String) : Mountain::Relation(T)
+    add_condition(Mountain::ORM.quote_ident(column) + " is not null")
   end
 
   def where_attributes(attrs : Hash(String, String), order : String = "",
     limit : Int = 0, offset : Int = 0) : Mountain::Relation(T)
-    where(Mountain::ORM.conditions_sql(attrs), order, limit, offset)
+    where(attrs).order(order).limit(limit).offset(offset)
   end
 
   def order(value : String) : Mountain::Relation(T)
-    where("", value, 0, 0)
+    Mountain::Relation(T).new(@conditions, value, @limit_value, @offset_value,
+    @page_value, @per_page_value)
+  end
+
+  def order(column : String, direction : String) : Mountain::Relation(T)
+    dir = direction.strip.downcase
+    dir = "asc" unless dir == "desc" || dir == "asc"
+    order(Mountain::ORM.quote_ident(column) + " " + dir)
   end
 
   def reorder(value : String) : Mountain::Relation(T)
@@ -65,6 +173,16 @@ module Mountain::Relation(T)
     n = Mountain::Pagination.per_page(value, default_per, max_per)
     Mountain::Relation(T).new(@conditions, @order_sql, @limit_value,
     @offset_value, @page_value, n)
+  end
+
+  # OR-combines the user conditions of two relations (`where(a).or(where(b))`).
+  def or (other : Mountain::Relation(T)) : Mountain::Relation(T)
+    left = @conditions.strip
+    right = other.condition_sql.strip
+    combined = "1 = 1"
+    combined = "(" + left + ") or (" + right + ")" if left != "" && right != ""
+    Mountain::Relation(T).new(combined, @order_sql, @limit_value, @offset_value,
+    @page_value, @per_page_value)
   end
 
   # Returns the normalized current page (1 when pagination was not requested).
@@ -143,18 +261,25 @@ module Mountain::Relation(T)
     Mountain::ORM.and_conditions(T.__orm_scope_conditions, @conditions)
   end
 
+  def order_by : String
+    @order_sql == "" ? T.primary_key + " asc" : @order_sql
+  end
+
+  def effective_limit : Int
+    return per_page if @page_value > 0
+
+    @limit_value
+  end
+
+  def effective_offset : Int
+    return (@page_value - 1) * per_page if @page_value > 0
+
+    @offset_value
+  end
+
   def to_a : Array(T)
-    order_by = @order_sql
-    order_by = T.primary_key + " asc" if order_by == ""
-    limit_n = @limit_value
-    offset_n = @offset_value
-    if @page_value > 0
-      p = per_page
-      limit_n = p
-      offset_n = (@page_value - 1) * p
-    end
     r = Mountain::ORM.select(T.table_name, T.__orm_column_list,
-    scoped_conditions, order_by, limit_n, offset_n)
+    scoped_conditions, order_by, effective_limit, effective_offset)
     out : Array(T) = []
     i = 0
     n = Mountain::DB.rows(r)
@@ -170,24 +295,23 @@ module Mountain::Relation(T)
   end
 
   def first : T
-    order_by = @order_sql
-    order_by = T.primary_key + " asc" if order_by == ""
     r = Mountain::ORM.select(T.table_name, T.__orm_column_list,
-    scoped_conditions, order_by, 1, 0)
+    scoped_conditions, order_by, 1, effective_offset)
     return T.new if Mountain::DB.rows(r) <= 0
 
     T.__orm_from_row(r, 0)
   end
 
+  def first(limit : Int) : Array(T)
+    Mountain::Relation(T).new(@conditions, @order_sql, limit, effective_offset,
+    @page_value, @per_page_value).to_a
+  end
+
   def last : T
-    order_by = @order_sql
-    if order_by == ""
-      order_by = T.primary_key + " desc"
-    else
-      order_by = Mountain::ORM.reverse_order(order_by)
-    end
+    order_desc = order_by
+    order_desc = Mountain::ORM.reverse_order(order_desc)
     r = Mountain::ORM.select(T.table_name, T.__orm_column_list,
-    scoped_conditions, order_by, 1, 0)
+    scoped_conditions, order_desc, 1, 0)
     return T.new if Mountain::DB.rows(r) <= 0
 
     T.__orm_from_row(r, 0)
@@ -200,7 +324,15 @@ module Mountain::Relation(T)
   end
 
   def find_by(attrs : Hash(String, String)) : T
-    where_attributes(attrs).first
+    where(attrs).first
+  end
+
+  def find_by(conditions : String, value : String) : T
+    where(conditions, value).first
+  end
+
+  def find_by(conditions : String, value : Int) : T
+    where(conditions, value).first
   end
 
   def count : Int
@@ -211,12 +343,47 @@ module Mountain::Relation(T)
     count > 0
   end
 
+  def any? : Bool
+    exists?
+  end
+
+  def none? : Bool
+    !exists?
+  end
+
+  def many? : Bool
+    count > 1
+  end
+
   def length : Int
     to_a.length
   end
 
   def empty? : Bool
     count == 0
+  end
+
+  def blank? : Bool
+    empty?
+  end
+
+  def present? : Bool
+    !empty?
+  end
+
+  def pluck(column : String) : Array(String)
+    Mountain::ORM.pluck(T.table_name, column, scoped_conditions, order_by,
+    effective_limit, effective_offset)
+  end
+
+  def ids : Array(Int)
+    Mountain::ORM.pluck_ints(T.table_name, T.primary_key, scoped_conditions,
+    order_by, effective_limit, effective_offset)
+  end
+
+  def to_sql : String
+    Mountain::ORM.select_sql(T.table_name, T.__orm_column_list,
+    scoped_conditions, order_by, effective_limit, effective_offset)
   end
 
   def delete_all : Bool

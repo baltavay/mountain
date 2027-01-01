@@ -138,12 +138,41 @@ end
 
 ```stone
 Article.create({"title" => "Hello"})
+Article.create(title: "Hello", published: true)
 group = params.require("article").permit_group(["title", "body"])
 Article.create(group)
 article.update(group)
 Article.published.order("created_at desc").limit(10).to_a
 Article.find(1).comments.where("approved = 1").count
 ```
+
+ActiveRecord-style `where` accepts keyword/hash equality conditions, raw SQL with
+`?` or `:name` placeholders, and chains without mutating the relation:
+
+```stone
+Article.where(published: true).order("created_at desc").limit(10).to_a
+Article.where({"published" => true, "category_id" => 5})
+Article.where("slug = ?", slug)
+Article.where("id = ? and slug = ?", [id, slug])
+Article.where("id = :id", {"id" => id})
+Article.where_not(published: true)
+Article.where_in("id", [1, 2, 3])
+Article.where_null("deleted_at")
+Article.where(name: "A").or(Article.where(name: "B"))
+Article.where(published: true).pluck("title")
+Article.where(published: true).ids
+```
+
+Hash keywords accept String, Symbol, Int, Float, and Bool values; values are
+coerced to SQL strings (`true` → `1`, `false` → `0`). Keyword arguments are
+packed into the trailing `Hash(String, String)` parameter by the compiler for
+`where`, `where_not`, `find_by`, `create`, `build`, and `update`. `where`
+no longer takes positional `order`, `limit`, or `offset` arguments — use the
+relation methods `.order`, `.limit`, `.offset`, `.page`, and `.per`.
+
+Stone has no `nil`, heterogeneous `Hash` values, or reserved-word method
+names: use `where_null`/`where_not_null` for SQL `NULL`, `where_in`/
+`where_not_in` for arrays, and `where_not` instead of `where.not`.
 
 Models declare no attributes by default. The compiler reads `db/schema.stone`
 and generates typed fields for `Article` from the `articles` table; the default
@@ -184,7 +213,8 @@ and callbacks. Every query is automatically scoped with its type:
 Product.create({"name" => "Steel"})  # stores type = "Product"
 Product.find(1)                     # only matches Product rows
 Product.count                       # only counts Product rows
-Product.where("name != ''")         # relation condition + product scope
+Product.where(name: "Steel")        # hash condition + product scope
+Product.where("name != ?", "Steel") # placeholder condition + product scope
 ```
 
 `sti_type "CustomType"` overrides the stored value (default: module name).

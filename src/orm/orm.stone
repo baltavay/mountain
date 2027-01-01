@@ -174,6 +174,173 @@ module Mountain::ORM
     out == "" ? "1 = 1" : out
   end
 
+  def self.negate_condition(condition : String) : String
+    cond = condition.strip
+    return "1 = 0" if cond == ""
+
+    "not (" + cond + ")"
+  end
+
+  def self.in_condition(column : String, values : Array(String)) : String
+    return "1 = 0" if values.length == 0
+
+    list = ""
+    values.each do |value|
+      list = list + ", " if list != ""
+      list = list + Mountain::ORM.sql_value(value)
+    end
+    Mountain::ORM.quote_ident(column) + " in (" + list + ")"
+  end
+
+  def self.in_condition_ints(column : String, values : Array(Int)) : String
+    return "1 = 0" if values.length == 0
+
+    list = ""
+    values.each do |value|
+      list = list + ", " if list != ""
+      list = list + Mountain::ORM.sql_int(value)
+    end
+    Mountain::ORM.quote_ident(column) + " in (" + list + ")"
+  end
+
+  # Replaces unquoted `?` placeholders with SQL string literals.
+  def self.bind_positional(sql : String, values : Array(String)) : String
+    out = ""
+    i = 0
+    vi = 0
+    quote = 0
+    while i < sql.length
+      c = sql.byte_at(i)
+      if quote != 0
+        out = out + sql.substring(i, 1)
+        if c == quote
+          if i + 1 < sql.length && sql.byte_at(i + 1) == quote
+            out = out + sql.substring(i + 1, 1)
+            i = i + 2
+          else
+            quote = 0
+            i = i + 1
+          end
+        else
+          i = i + 1
+        end
+      elsif c == 39 || c == 34
+        quote = c
+        out = out + sql.substring(i, 1)
+        i = i + 1
+      elsif c == 63
+        if vi < values.length
+          out = out + Mountain::ORM.sql_value(values[vi])
+          vi = vi + 1
+        else
+          out = out + "?"
+        end
+        i = i + 1
+      else
+        out = out + sql.substring(i, 1)
+        i = i + 1
+      end
+    end
+    out
+  end
+
+  # Replaces unquoted `:name` placeholders with SQL string literals.
+  def self.bind_named(sql : String, bindings : Hash(String, String)) : String
+    out = ""
+    i = 0
+    quote = 0
+    while i < sql.length
+      c = sql.byte_at(i)
+      if quote != 0
+        out = out + sql.substring(i, 1)
+        if c == quote
+          if i + 1 < sql.length && sql.byte_at(i + 1) == quote
+            out = out + sql.substring(i + 1, 1)
+            i = i + 2
+          else
+            quote = 0
+            i = i + 1
+          end
+        else
+          i = i + 1
+        end
+      elsif c == 39 || c == 34
+        quote = c
+        out = out + sql.substring(i, 1)
+        i = i + 1
+      elsif c == 58
+        j = i + 1
+        name = ""
+        while j < sql.length
+          nc = sql.byte_at(j)
+          alpha = (nc >= 65 && nc <= 90) || (nc >= 97 && nc <= 122) || nc == 95
+          digit = nc >= 48 && nc <= 57
+          if alpha || (digit && name != "")
+            name = name + sql.substring(j, 1)
+            j = j + 1
+          else
+            break
+          end
+        end
+        if name != "" && bindings.has?(name)
+          out = out + Mountain::ORM.sql_value(bindings[name])
+          i = j
+        else
+          out = out + sql.substring(i, 1)
+          i = i + 1
+        end
+      else
+        out = out + sql.substring(i, 1)
+        i = i + 1
+      end
+    end
+    out
+  end
+
+  def self.pluck(table : String, column : String, conditions : String = "",
+    order : String = "", limit : Int = 0, offset : Int = 0) : Array(String)
+    sql = "select " + Mountain::ORM.quote_ident(column) + " from " + Mountain::ORM.quote_ident(table)
+    sql = sql + " where " + conditions if conditions.strip != ""
+    sql = sql + " order by " + order if order.strip != ""
+    if limit > 0
+      sql = sql + " limit " + Mountain::ORM.int_to_str(limit)
+      sql = sql + " offset " + Mountain::ORM.int_to_str(offset) if offset > 0
+    elsif offset > 0
+      sql = sql + " limit -1 offset " + Mountain::ORM.int_to_str(offset)
+    end
+    r = Mountain::ORM.query(sql)
+    out : Array(String) = []
+    i = 0
+    n = Mountain::DB.rows(r)
+    while i < n
+      out.push(Mountain::DB.get(r, i, 0))
+      i = i + 1
+    end
+    out
+  end
+
+  def self.pluck_ints(table : String, column : String, conditions : String = "",
+    order : String = "", limit : Int = 0, offset : Int = 0) : Array(Int)
+    sql = "select " + Mountain::ORM.quote_ident(column) + " from " + Mountain::ORM.quote_ident(table)
+    sql = sql + " where " + conditions if conditions.strip != ""
+    sql = sql + " order by " + order if order.strip != ""
+    if limit > 0
+      sql = sql + " limit " + Mountain::ORM.int_to_str(limit)
+      sql = sql + " offset " + Mountain::ORM.int_to_str(offset) if offset > 0
+    elsif offset > 0
+      sql = sql + " limit -1 offset " + Mountain::ORM.int_to_str(offset)
+    end
+    r = Mountain::ORM.query(sql)
+    out : Array(Int) = []
+    i = 0
+    n = Mountain::DB.rows(r)
+    while i < n
+      out.push(Mountain::DB.geti(r, i, 0))
+      i = i + 1
+    end
+    out
+  end
+
   def self.select_sql(table : String, columns : String, conditions : String = "",
     order : String = "id asc", limit : Int = 0, offset : Int = 0) : String
     sql = "select " + columns + " from " + Mountain::ORM.quote_ident(table)

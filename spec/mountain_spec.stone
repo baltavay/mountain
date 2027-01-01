@@ -736,6 +736,11 @@ describe "mountain" do
     expect(r.output).to eq("saved=true|id=true|ts=true|email=a@b.com|updated=true|name=Anna|invalid=true|errors=2|assoc=true|account=true|table=orm_thing_defaults|count=2|exists=true|destroyed=true|gone=true|alias=true|virtual=true|foc=true")
   end
 
+  it "supports ActiveRecord-style where queries" do
+    r = MountainSpecHelper.run("curl -s --max-time 5 " + MountainSpecHelper.quote(state.base + "/orm-query"))
+    expect(r.output).to eq("kw=1/Query One|hash=1|multi=1|int=Second|bool=1|float=1|named=Query Two|not=1|in=2/1|or=2|chain=Query One|pluck=First,Second|ids=2,1|fb=Query Two|comment=true/1")
+  end
+
   it "derives ORM fields from db/schema.stone and lets methods shadow columns" do
     tmp = MountainSpecHelper.tmpdir
     app_root = tmp + "/schema_model_app"

@@ -1604,7 +1604,7 @@ app.post("/orm-nested") do |ctx|
     children.each do |child|
       labels = labels + child.label + ";"
     end
-    files = OrmAssetFile.where("asset_id = " + Mountain::ORM.sql_int(asset.id), "id asc", 0, 0).to_a
+    files = OrmAssetFile.where("asset_id = " + Mountain::ORM.sql_int(asset.id)).to_a
     file_info = ""
     file_info = files[0].name + ":" + files[0].filename + ":#{files[0].byte_size}" if files.length > 0
     file_urls = asset.file + "|" + asset.file("thumb")
@@ -1720,7 +1720,7 @@ app.get("/orm-rel") do |ctx|
     tag_as_ok = p1.taggings.to_a.length == 1
     p1_id = p1.id
     p1_destroy = p1.destroy
-    cascade_ok = p1_destroy && OrmComment.where("post_id = " + Mountain::ORM.sql_int(p1_id), "", 0, 0).to_a.length == 0
+    cascade_ok = p1_destroy && OrmComment.where("post_id = " + Mountain::ORM.sql_int(p1_id)).to_a.length == 0
     nullify_ok = OrmTagging.find(tg.id).taggable_id == 0
     usage_limit_ok = OrmPost.where("id > 0").limit(2).offset(1).order("id asc").to_a.length == 1
     ctx.text("scope=#{scope_count}/#{scope_chain}/#{scope_order}/#{published_count}|assoc=#{assoc_chain}/#{has_one_ok}/#{counter_ok}/#{primary_key_ok}/#{through_ok}/#{polymorphic_ok}/#{tag_as_ok}|hooks=#{cascade_ok}/#{nullify_ok}|usage=#{usage_limit_ok}/#{u_saved}")
@@ -1793,6 +1793,43 @@ app.get("/orm-sti") do |ctx|
     gone = OrmStiItem.count
 
     ctx.text("book=#{book.type}|#{book_found.name}|#{book_found.kind}|#{pen_miss}|#{explicit_new}|#{book_where}|#{scoped}|#{update_wrong}|#{destroy_wrong}|#{update_ok}|#{reloaded.name}|#{pen_saved}|#{pen.type}|#{pen_found.kind}|#{book_miss}|#{pen_where}|#{base_count}|#{destroy_ok}|#{remaining}|#{gone}|#{present_ok}|#{missing_blank}")
+  else
+    ctx.text("db-error")
+  end
+end
+
+app.get("/orm-query") do |ctx|
+  handle = Std::Sqlite.open(root + "/mvc.db")
+  if handle.ok?
+    Mountain::ORM.configure(handle.value)
+    Mountain::ORM.exec("delete from orm_comments")
+    Mountain::ORM.exec("delete from orm_posts")
+    Mountain::ORM.exec("delete from orm_users")
+
+    u1 = OrmUser.create(email: "q1@example.com", name: "Query One", active: true, score: 3.5)
+    u2 = OrmUser.create(email: "q2@example.com", name: "Query Two", active: false, score: 5.0)
+    p1 = OrmPost.create(author_id: u1.id, title: "First")
+    p2 = OrmPost.create(author_id: u1.id, title: "Second")
+    c1 = OrmComment.create(post_id: p1.id, body: "Hello")
+
+    kw_count = OrmUser.where(active: true).count
+    kw_first = OrmUser.where(name: "Query One").first
+    hash_count = OrmUser.where({"name" => "Query One", "active" => true}).count
+    multi_bind = OrmUser.where("name = ? and active = ?", ["Query One", "1"]).count
+    int_bind = OrmPost.where("id = ?", p2.id).first
+    bool_bind = OrmUser.where("active = ?", true).count
+    float_bind = OrmUser.where("score > ?", 4.0).count
+    named_bind = OrmUser.where("email = :email", {"email" => "q2@example.com"}).first
+    not_count = OrmUser.where_not(active: true).count
+    in_ok = OrmUser.where_in("id", [u1.id, u2.id]).count
+    not_in_ok = OrmUser.where("").where_not_in("id", [u1.id]).count
+    or_count = OrmUser.where(name: "Query One").or (OrmUser.where(name: "Query Two")).count
+    chain = OrmUser.where(active: true).order("id desc").limit(1).first
+    titles = OrmPost.where(author_id: u1.id).order("id asc").pluck("title")
+    ids = OrmPost.where(author_id: u1.id).order("id desc").ids
+    find_by_kw = OrmUser.find_by(email: "q2@example.com")
+    comment_count = OrmComment.where(body: "Hello").count
+    ctx.text("kw=#{kw_count}/#{kw_first.name}|hash=#{hash_count}|multi=#{multi_bind}|int=#{int_bind.title}|bool=#{bool_bind}|float=#{float_bind}|named=#{named_bind.name}|not=#{not_count}|in=#{in_ok}/#{not_in_ok}|or=#{or_count}|chain=#{chain.name}|pluck=#{titles[0]},#{titles[1]}|ids=#{ids[0]},#{ids[1]}|fb=#{find_by_kw.name}|comment=#{c1.id > 0}/#{comment_count}")
   else
     ctx.text("db-error")
   end
