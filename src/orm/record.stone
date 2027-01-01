@@ -86,6 +86,15 @@ module Mountain::Record
     !persisted?
   end
 
+  # Rails-like presence predicates for the empty-record sentinel (id == 0).
+  def present? : Bool
+    persisted?
+  end
+
+  def blank? : Bool
+    !present?
+  end
+
   def save : Bool
     __orm_ensure_sti_type
     if persisted?

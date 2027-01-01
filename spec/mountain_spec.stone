@@ -728,7 +728,7 @@ describe "mountain" do
 
   it "scopes STI subclasses to their type and shares the base table" do
     r = MountainSpecHelper.run("curl -s --max-time 3 " + MountainSpecHelper.quote(state.base + "/orm-sti"))
-    expect(r.output).to eq("book=OrmStiBook|Dune|book|true|true|true|true|false|false|true|Dune 2|true|OrmStiPen|pen|true|true|true|true|1|1")
+    expect(r.output).to eq("book=OrmStiBook|Dune|book|true|true|true|true|false|false|true|Dune 2|true|OrmStiPen|pen|true|true|true|true|1|1|true|true")
   end
 
   it "provides Active Record style ORM models" do

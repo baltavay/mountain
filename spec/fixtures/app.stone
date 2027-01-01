@@ -1776,6 +1776,8 @@ app.get("/orm-sti") do |ctx|
     pen_miss = !OrmStiPen.find(book.id).persisted?
     pen_found = OrmStiPen.find(pen.id)
     book_miss = !OrmStiBook.find(pen.id).persisted?
+    present_ok = book_found.present? && pen_found.present?
+    missing_blank = OrmStiPen.find(book.id).blank? && OrmStiPen.find(book.id).present? == false
 
     book_where = OrmStiBook.where("name != ''").count == 1
     pen_where = OrmStiPen.where("name != ''").count == 1
@@ -1790,7 +1792,7 @@ app.get("/orm-sti") do |ctx|
     remaining = OrmStiBook.count
     gone = OrmStiItem.count
 
-    ctx.text("book=#{book.type}|#{book_found.name}|#{book_found.kind}|#{pen_miss}|#{explicit_new}|#{book_where}|#{scoped}|#{update_wrong}|#{destroy_wrong}|#{update_ok}|#{reloaded.name}|#{pen_saved}|#{pen.type}|#{pen_found.kind}|#{book_miss}|#{pen_where}|#{base_count}|#{destroy_ok}|#{remaining}|#{gone}")
+    ctx.text("book=#{book.type}|#{book_found.name}|#{book_found.kind}|#{pen_miss}|#{explicit_new}|#{book_where}|#{scoped}|#{update_wrong}|#{destroy_wrong}|#{update_ok}|#{reloaded.name}|#{pen_saved}|#{pen.type}|#{pen_found.kind}|#{book_miss}|#{pen_where}|#{base_count}|#{destroy_ok}|#{remaining}|#{gone}|#{present_ok}|#{missing_blank}")
   else
     ctx.text("db-error")
   end
