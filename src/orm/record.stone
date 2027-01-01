@@ -136,6 +136,11 @@ module Mountain::Record
     out
   end
 
+  # Application hook: returns the URL for a `has_one_attached` file.
+  def __orm_attachment_url(name : String, variant : String = "") : String
+    ""
+  end
+
   def __orm_save_nested_attributes(group : Mountain::ParameterGroup) : Bool
     true
   end

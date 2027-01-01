@@ -199,7 +199,10 @@ columns present on the model, call `save` (or `update`), then automatically
 persist `accepts_nested_attributes_for` associations and `has_one_attached`
 uploads. Both multipart form fields and JSON values (data URIs or
 `{"filename","content_type","data"}` base64 objects) are accepted; nested rows
-support `_destroy` and `reject_if: :all_blank`. `Mountain::ParameterGroup` and Hash
+support `_destroy` and `reject_if: :all_blank`. `has_one_attached :cover, variant: "compressed"`
+also generates `record.cover` (default variant URL) and `record.cover("thumb")`
+(overload with explicit variant), both delegating to the model's
+`__orm_attachment_url(name, variant)` hook. `Mountain::ParameterGroup` and Hash
 overloads coexist through Stone's method
 overloading. Strong parameters live in controllers, Rails-style:
 `params.require("article").permit_group([...], [nested keys])` returns a filtered

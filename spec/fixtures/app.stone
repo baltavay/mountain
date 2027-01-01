@@ -408,10 +408,14 @@ end
 module OrmAsset
   include Mountain::Record
   table "orm_assets"
-  has_one_attached :file
+  has_one_attached :file, variant: "compressed"
 
   id : Int = 0
   name : String = ""
+
+  def __orm_attachment_url(name : String, variant : String = "") : String
+    name + ":" + variant
+  end
 
   def __orm_store_attachment(name : String, upload : Std::Http::Upload) : Bool
     return false if @id <= 0 || upload.filename == ""
@@ -1603,7 +1607,8 @@ app.post("/orm-nested") do |ctx|
     files = OrmAssetFile.where("asset_id = " + Mountain::ORM.sql_int(asset.id), "id asc", 0, 0).to_a
     file_info = ""
     file_info = files[0].name + ":" + files[0].filename + ":#{files[0].byte_size}" if files.length > 0
-    ctx.text("saved=#{parent_ok}|parent=#{parent.name}|children=#{children.length}|labels=#{labels}|asset=#{asset_ok}|files=#{files.length}|file=#{file_info}")
+    file_urls = asset.file + "|" + asset.file("thumb")
+    ctx.text("saved=#{parent_ok}|parent=#{parent.name}|children=#{children.length}|labels=#{labels}|asset=#{asset_ok}|files=#{files.length}|file=#{file_info}|urls=#{file_urls}")
   else
     ctx.text("db-error")
   end

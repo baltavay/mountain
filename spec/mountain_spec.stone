@@ -765,11 +765,11 @@ describe "mountain" do
     probe = state.tmp + "/probe.txt"
     MountainSpecHelper.write(probe, "hello")
     form = MountainSpecHelper.run("curl -s --max-time 5 -X POST -F 'parent[name]=FormParent' -F 'parent[children_attributes][0][label]=One' -F 'parent[children_attributes][0][position]=1' -F 'parent[children_attributes][1][label]=Two' -F 'parent[children_attributes][1][position]=2' -F 'asset[name]=FormAsset' -F 'asset[file]=@" + probe + ";filename=probe.txt' " + MountainSpecHelper.quote(state.base + "/orm-nested"))
-    expect(form.output).to eq("saved=true|parent=FormParent|children=2|labels=One;Two;|asset=true|files=1|file=file:probe.txt:5")
+    expect(form.output).to eq("saved=true|parent=FormParent|children=2|labels=One;Two;|asset=true|files=1|file=file:probe.txt:5|urls=file:compressed|file:thumb")
     json_path = state.tmp + "/nested.json"
     MountainSpecHelper.write(json_path, "{\"parent\":{\"name\":\"JsonParent\",\"children_attributes\":[{\"label\":\"First\",\"position\":\"1\"},{\"label\":\"Second\",\"position\":\"2\"}]},\"asset\":{\"name\":\"JsonAsset\",\"file\":\"data:text/plain;base64,aGVsbG8=\"}}")
     json = MountainSpecHelper.run("curl -s --max-time 5 -X POST -H 'Content-Type: application/json' --data-binary @" + json_path + " " + MountainSpecHelper.quote(state.base + "/orm-nested"))
-    expect(json.output).to eq("saved=true|parent=JsonParent|children=2|labels=First;Second;|asset=true|files=1|file=file:file.txt:5")
+    expect(json.output).to eq("saved=true|parent=JsonParent|children=2|labels=First;Second;|asset=true|files=1|file=file:file.txt:5|urls=file:compressed|file:thumb")
   end
 
   it "filters scalar and nested ParameterGroup permits" do
